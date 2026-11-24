@@ -4,6 +4,7 @@ import { card, inputCls, labelCls } from "@/components/admin/ui";
 import { SettingsForm, type SettingsState } from "@/components/admin/SettingsForm";
 import { PageHeader } from "@/components/admin/PageHeader";
 import { SITE_DEFAULTS } from "@/lib/site-settings";
+import { MAX_NOTIFY_RECIPIENTS, parseNotifyEmails } from "@/lib/order-notify";
 
 // ponytail: one upsert (id=1), no per-field actions/validation lib until admin needs it
 async function saveSiteSettings(_prev: SettingsState, formData: FormData): Promise<SettingsState> {
@@ -22,6 +23,15 @@ async function saveSiteSettings(_prev: SettingsState, formData: FormData): Promi
     const n = Number(v);
     return Number.isNaN(n) ? null : n;
   };
+
+  const notify = parseNotifyEmails((formData.get("order_notify_email") as string) || "");
+  if (notify.error) return { error: notify.error, at: Date.now() };
+
+  const preorderOnline = bool("preorder_online_enabled");
+  const preorderCod = bool("preorder_cod_enabled");
+  if (!preorderOnline && !preorderCod) {
+    return { error: "Keep at least one payment mode on for pre-orders, otherwise customers cannot pre-order.", at: Date.now() };
+  }
 
   const { error } = await supabase.from("site_settings").upsert(
     {
@@ -47,6 +57,8 @@ async function saveSiteSettings(_prev: SettingsState, formData: FormData): Promi
       cod_max_order: numOrNull("cod_max_order"),
       upi_enabled: bool("upi_enabled"),
       card_enabled: bool("card_enabled"),
+      preorder_online_enabled: preorderOnline,
+      preorder_cod_enabled: preorderCod,
       whats_new_enabled: bool("whats_new_enabled"),
       hero_stat1_value: str("hero_stat1_value") ?? SITE_DEFAULTS.hero_stat1_value,
       hero_stat1_label: str("hero_stat1_label") ?? SITE_DEFAULTS.hero_stat1_label,
@@ -60,6 +72,11 @@ async function saveSiteSettings(_prev: SettingsState, formData: FormData): Promi
     { onConflict: "id" }
   );
   if (error) return { error: `Could not save settings: ${error.message}`, at: Date.now() };
+  // Separate admin-only table: the address is never readable by visitors (site_settings is public).
+  const { error: notifyError } = await supabase
+    .from("admin_settings")
+    .upsert({ id: 1, order_notify_email: notify.emails.join(", ") || null, updated_at: new Date().toISOString() }, { onConflict: "id" });
+  if (notifyError) return { error: `Settings saved, but the order notification email could not be saved: ${notifyError.message}`, at: Date.now() };
   revalidatePath("/", "layout");
   revalidatePath("/admin/settings");
   return { success: "Settings saved. The changes are live on the store.", at: Date.now() };
@@ -69,6 +86,7 @@ export default async function SettingsPage() {
   const supabase = await createClient();
   const { data } = await supabase.from("site_settings").select("*").eq("id", 1).maybeSingle();
   const s = { ...SITE_DEFAULTS, ...(data ?? {}) };
+  const { data: adminRow } = await supabase.from("admin_settings").select("order_notify_email").eq("id", 1).maybeSingle();
 
   return (
     <div className="space-y-6">
@@ -91,6 +109,24 @@ export default async function SettingsPage() {
               className="h-6 w-11 shrink-0 cursor-pointer appearance-none rounded-full bg-gray-300 transition-colors checked:bg-brand-600 relative before:absolute before:left-0.5 before:top-0.5 before:h-5 before:w-5 before:rounded-full before:bg-white before:transition-transform checked:before:translate-x-5"
             />
           </label>
+        </div>
+
+        <div className={card + " border-2 border-brand-200 p-6"}>
+          <h2 className="mb-1 text-lg font-semibold text-gray-900">Order Notifications</h2>
+          <p className="mb-4 text-xs text-gray-500">
+            Every new order sends an alert email to the address(es) below. You can change them any time; no redeploy needed.
+            Separate several addresses with commas (up to {MAX_NOTIFY_RECIPIENTS}). Leave empty to turn alerts off.
+          </p>
+          <label className={labelCls} htmlFor="order_notify_email">Email for new-order alerts</label>
+          <input
+            id="order_notify_email"
+            name="order_notify_email"
+            type="text"
+            autoComplete="off"
+            defaultValue={adminRow?.order_notify_email ?? ""}
+            placeholder="you@example.com, partner@example.com"
+            className={inputCls + " mt-1"}
+          />
         </div>
 
         <div className={card + " p-6"}>
@@ -247,6 +283,36 @@ export default async function SettingsPage() {
                 <input id="hero_stat4_label" name="hero_stat4_label" defaultValue={s.hero_stat4_label} className={inputCls + " mt-1"} />
               </div>
             </div>
+          </div>
+        </div>
+
+        <div className={card + " border-2 border-amber-300 p-6"}>
+          <h2 className="mb-1 text-lg font-semibold text-gray-900">Pre-order Payments</h2>
+          <p className="mb-4 text-xs text-gray-500">
+            Choose which payment modes customers can use when they pre-order a book. These apply only to pre-order books
+            and sit on top of the general settings above (for example, Online is still off if UPI and Cards are both
+            disabled, and Cash on Delivery still follows its minimum/maximum order limits and handling fee). At least one
+            must stay on.
+          </p>
+          <div className="space-y-3">
+            <label className="flex items-center justify-between gap-4 rounded-md border border-gray-200 bg-gray-50 p-4">
+              <span className="text-sm font-medium text-gray-900">Allow Online payment (UPI, Cards, NetBanking) for pre-orders</span>
+              <input
+                type="checkbox"
+                name="preorder_online_enabled"
+                defaultChecked={s.preorder_online_enabled}
+                className="h-6 w-11 shrink-0 cursor-pointer appearance-none rounded-full bg-gray-300 transition-colors checked:bg-brand-600 relative before:absolute before:left-0.5 before:top-0.5 before:h-5 before:w-5 before:rounded-full before:bg-white before:transition-transform checked:before:translate-x-5"
+              />
+            </label>
+            <label className="flex items-center justify-between gap-4 rounded-md border border-gray-200 bg-gray-50 p-4">
+              <span className="text-sm font-medium text-gray-900">Allow Cash on Delivery for pre-orders</span>
+              <input
+                type="checkbox"
+                name="preorder_cod_enabled"
+                defaultChecked={s.preorder_cod_enabled}
+                className="h-6 w-11 shrink-0 cursor-pointer appearance-none rounded-full bg-gray-300 transition-colors checked:bg-brand-600 relative before:absolute before:left-0.5 before:top-0.5 before:h-5 before:w-5 before:rounded-full before:bg-white before:transition-transform checked:before:translate-x-5"
+              />
+            </label>
           </div>
         </div>
 

@@ -40,6 +40,15 @@ function mediaFromForm(formData: FormData) {
   return result;
 }
 
+// Pre-order: a book marked pre-order must have a valid release date (that is the date promised to customers).
+function preorderFromForm(formData: FormData): { is_preorder: boolean; release_date: string | null } {
+  const is_preorder = boolFromForm(formData, 'is_preorder')
+  const raw = String(formData.get('release_date') || '').trim()
+  if (raw && !/^\d{4}-\d{2}-\d{2}$/.test(raw)) throw new Error('Release date is not a valid date')
+  if (is_preorder && !raw) throw new Error('Choose a release date for a pre-order book')
+  return { is_preorder, release_date: raw || null }
+}
+
 export async function createBook(_prevState: ActionResult, formData: FormData): Promise<ActionResult> {
   const supabase = await createClient()
   const title = (formData.get('title') as string) || ''
@@ -51,10 +60,12 @@ export async function createBook(_prevState: ActionResult, formData: FormData): 
   const pages = (formData.get('pages') as string) || null
 
   let media;
-  try { media = mediaFromForm(formData) } catch (error) { return { error: (error as Error).message } }
+  let preorder;
+  try { media = mediaFromForm(formData); preorder = preorderFromForm(formData) } catch (error) { return { error: (error as Error).message } }
   const slug = await uniqueSlug(supabase, slugify(title))
   const { error } = await supabase.from('books').insert({
     ...media,
+    ...preorder,
     id: crypto.randomUUID(),
     slug,
     title,
@@ -106,10 +117,12 @@ export async function updateBook(_prevState: ActionResult, formData: FormData): 
   const pages = (formData.get('pages') as string) || null
 
   let media;
-  try { media = mediaFromForm(formData) } catch (error) { return { error: (error as Error).message } }
+  let preorder;
+  try { media = mediaFromForm(formData); preorder = preorderFromForm(formData) } catch (error) { return { error: (error as Error).message } }
   const slug = await uniqueSlug(supabase, slugify(title), id)
   const { error } = await supabase.from('books').update({
     ...media,
+    ...preorder,
     slug,
     title,
     hindi_title: (formData.get('hindi_title') as string) || null,

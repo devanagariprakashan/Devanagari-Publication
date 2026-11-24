@@ -1,0 +1,51 @@
+"use client";
+
+import { useState, useTransition } from "react";
+import { Clock } from "lucide-react";
+import { releasePreorder } from "@/actions/orders";
+import { formatShipDate } from "@/lib/site-settings";
+
+/**
+ * Shown instead of the "Create shipment" button while an order is a held pre-order.
+ * "Release for shipping" is the admin's confirmation that this order may now be dispatched.
+ */
+export function PreorderHold({
+  orderId,
+  shipDate,
+  onReleased,
+}: {
+  orderId: string;
+  shipDate?: string | null;
+  onReleased: () => void;
+}) {
+  const [error, setError] = useState<string | null>(null);
+  const [isPending, startTransition] = useTransition();
+  const label = formatShipDate(shipDate);
+
+  return (
+    <div className="space-y-1.5">
+      <span className="inline-flex items-center gap-1 whitespace-nowrap rounded bg-amber-50 px-1.5 py-0.5 text-xs font-semibold text-amber-700">
+        <Clock className="h-3 w-3" /> Pre-order
+      </span>
+      {label && <p className="whitespace-nowrap text-[11px] text-amber-700">Ships {label}</p>}
+      <div>
+        <button
+          type="button"
+          disabled={isPending}
+          onClick={() =>
+            startTransition(async () => {
+              setError(null);
+              const res = await releasePreorder(orderId);
+              if (res?.error) setError(res.error);
+              else onReleased();
+            })
+          }
+          className="whitespace-nowrap rounded-md bg-amber-500 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-amber-600 disabled:opacity-60"
+        >
+          {isPending ? "Releasing..." : "Release for shipping"}
+        </button>
+      </div>
+      {error && <p className="max-w-[220px] text-[11px] text-red-600">{error}</p>}
+    </div>
+  );
+}

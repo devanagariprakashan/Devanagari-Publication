@@ -72,6 +72,8 @@ export async function createShipmentAction(orderId: string, formData: FormData):
         return { success: true, waybill: result.waybill ?? null }
       case 'already_created':
         return { error: 'A shipment already exists for this order.' }
+      case 'preorder_hold':
+        return { error: 'This is a pre-order. Press "Release for shipping" on the order first, then create the shipment.' }
       case 'already_processing':
         return { error: 'A shipment request for this order is already in progress. Try again in a moment.' }
       case 'not_configured':

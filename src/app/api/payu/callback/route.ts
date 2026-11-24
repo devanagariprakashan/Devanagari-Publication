@@ -9,7 +9,7 @@ export async function POST(request: Request) {
   const orderId = data.udf1;
   const admin = createAdminClient();
   const { data: order } = orderId
-    ? await admin.from("orders").select("id,total_amount,gateway_order_id").eq("id", orderId).maybeSingle()
+    ? await admin.from("orders").select("id,total_amount,gateway_order_id,is_preorder,expected_ship_date").eq("id", orderId).maybeSingle()
     : { data: null };
   const valid = Boolean(
     order && data.txnid && data.key === process.env.PAYU_KEY &&
@@ -34,6 +34,10 @@ export async function POST(request: Request) {
   destination.searchParams.set("payu", status);
   if (orderId) destination.searchParams.set("order", orderId);
   if (order) destination.searchParams.set("amount", String(order.total_amount));
+  if (order?.is_preorder && order.expected_ship_date) {
+    destination.searchParams.set("preorder", "1");
+    destination.searchParams.set("ship", String(order.expected_ship_date));
+  }
   if (!valid) destination.searchParams.set("error", "verification");
   return NextResponse.redirect(destination, 303);
 }

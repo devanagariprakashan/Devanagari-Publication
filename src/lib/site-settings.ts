@@ -25,6 +25,9 @@ export type SiteSettings = {
   // Online payments
   upi_enabled: boolean;
   card_enabled: boolean;
+  // Payment modes allowed for pre-order orders (on top of the general payment settings above)
+  preorder_online_enabled: boolean;
+  preorder_cod_enabled: boolean;
   // Homepage sections
   whats_new_enabled: boolean;
   // Homepage hero stats bar
@@ -62,6 +65,8 @@ export const SITE_DEFAULTS: SiteSettings = {
   cod_max_order: null,
   upi_enabled: true,
   card_enabled: true,
+  preorder_online_enabled: true,
+  preorder_cod_enabled: false,
   whats_new_enabled: true,
   hero_stat1_value: "10+",
   hero_stat1_label: "Exam Oriented Titles",
@@ -128,4 +133,12 @@ export function checkCodEligibility(
     return { eligible: false, reason: `COD is available on orders up to ₹${settings.cod_max_order}` };
   }
   return { eligible: true };
+}
+
+/** "20 Nov 2026" from a YYYY-MM-DD string; parsed by hand so the date never shifts with the viewer's timezone. */
+export function formatShipDate(date: string | null | undefined): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(date ?? "");
+  if (!match) return "";
+  const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  return `${Number(match[3])} ${months[Number(match[2]) - 1]} ${match[1]}`;
 }

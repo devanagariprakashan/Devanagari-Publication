@@ -32,7 +32,8 @@ import {
 import { useCartWishlist, CartItem } from "@/components/providers/CartWishlistProvider";
 import { createClient } from "@/lib/supabase/client";
 import { Coupon, couponDiscount, couponDiscountLabel } from "@/lib/coupon-shared";
-import { checkCodEligibility, computeShippingCharge, getSiteSettings, SITE_DEFAULTS, type SiteSettings } from "@/lib/site-settings";
+import { PREORDER_MIX_MESSAGE, summarizePreorder, type PreorderBook } from "@/lib/preorder";
+import { checkCodEligibility, computeShippingCharge, formatShipDate, getSiteSettings, SITE_DEFAULTS, type SiteSettings } from "@/lib/site-settings";
 
 const COUPON_STORAGE_KEY = "devanagari_coupon_v1";
 
@@ -179,6 +180,8 @@ export default function CheckoutPage() {
   // Captured at the moment the order is placed/confirmed — the cart (and therefore any total
   // computed from it) is emptied right after, so the success screen can't recompute this later.
   const [placedOrderAmount, setPlacedOrderAmount] = useState(0);
+  // Set (to a display date like "20 Nov 2026") only when the placed order was a pre-order.
+  const [placedShipDate, setPlacedShipDate] = useState("");
   const [formErrors, setFormErrors] = useState<{ [key: string]: string }>({});
 
   // Shipping, COD & payment settings (admin-configurable)
@@ -196,6 +199,8 @@ export default function CheckoutPage() {
         setPlacedOrderId(orderId);
         setPlacedOrderDbId(orderId);
         setPlacedOrderAmount(Number(params.get("amount")) || 0);
+        // formatShipDate returns "" for anything that isn't a plain YYYY-MM-DD, so a tampered URL can't inject text.
+        setPlacedShipDate(params.get("preorder") === "1" ? formatShipDate(params.get("ship")) : "");
         setIsOrderSuccess(true);
         clearCart();
         window.history.replaceState({}, "", "/checkout");
@@ -242,9 +247,41 @@ export default function CheckoutPage() {
   const appliedDiscount = couponDiscount(appliedCoupon, subtotalCurrent);
 
   // COD handling fee (only applies when Cash on Delivery is the selected payment method)
-  const codEligibility = useMemo(() => checkCodEligibility(siteSettings, subtotalCurrent), [siteSettings, subtotalCurrent]);
+  // Pre-order is per book: look up each cart book's flag (the server re-checks everything on submit).
+  const [bookFlags, setBookFlags] = useState<Record<string, PreorderBook>>({});
+  const cartIdsKey = activeItems.map((item) => String(item.id)).sort().join(",");
+  useEffect(() => {
+    if (!cartIdsKey) return;
+    let cancelled = false;
+    createClient()
+      .from("books")
+      .select("id,is_preorder,release_date")
+      .in("id", cartIdsKey.split(","))
+      .then(({ data }) => {
+        if (cancelled || !data) return;
+        setBookFlags(Object.fromEntries(data.map((row) => [String(row.id), row as PreorderBook])));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [cartIdsKey]);
+  const preorderSummary = useMemo(
+    () => summarizePreorder(activeItems.map((item) => bookFlags[String(item.id)] ?? {})),
+    [activeItems, bookFlags],
+  );
+  const preorderOn = preorderSummary.preorder;
+  const preorderMixed = preorderSummary.mixed;
+  const preorderShipLabel = formatShipDate(preorderSummary.shipDate);
+  // Which payment modes a pre-order may use is set in Admin > Settings (the server enforces it too).
+  const codEligibility = useMemo(
+    () =>
+      preorderOn && !siteSettings.preorder_cod_enabled
+        ? { eligible: false, reason: "Not available for pre-orders. Please pay online." }
+        : checkCodEligibility(siteSettings, subtotalCurrent),
+    [preorderOn, siteSettings, subtotalCurrent],
+  );
 
-  const onlineEnabled = siteSettings.upi_enabled || siteSettings.card_enabled;
+  const onlineEnabled = (siteSettings.upi_enabled || siteSettings.card_enabled) && (!preorderOn || siteSettings.preorder_online_enabled);
 
   // Falls back to the next available option when the picked method becomes disabled/ineligible (derived, not stored)
   const effectivePayment: PaymentOption =
@@ -376,6 +413,9 @@ export default function CheckoutPage() {
     }
     if (!address.trim()) errors.address = "Complete address is required";
     if (!city.trim()) errors.city = "City is required";
+    if (preorderMixed) {
+      errors.payment = PREORDER_MIX_MESSAGE;
+    }
     if (effectivePayment === "cod" && !codEligibility.eligible) {
       errors.payment = codEligibility.reason || "Cash on Delivery is unavailable for this order";
     }
@@ -433,6 +473,7 @@ export default function CheckoutPage() {
       setPlacedOrderId(result.orderNumber);
       setPlacedOrderDbId(result.orderId);
       setPlacedOrderAmount(Number(result.totalAmount) || finalTotal);
+      setPlacedShipDate(result.preorder ? formatShipDate(result.shipDate) : "");
       setIsSubmitting(false);
       setIsOrderSuccess(true);
       clearCart();
@@ -1306,6 +1347,26 @@ export default function CheckoutPage() {
             {/* PLACE ORDER CTA BUTTON & TERMS                       */}
             {/* ---------------------------------------------------- */}
             <div className="space-y-3">
+              {preorderMixed && (
+                <div className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-3 text-xs text-red-800">
+                  <p className="font-bold">Pre-order books must be ordered separately</p>
+                  <p className="mt-0.5 text-[11px]">{PREORDER_MIX_MESSAGE}</p>
+                </div>
+              )}
+              {preorderOn && (
+                <div className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-3 text-xs text-amber-900">
+                  <p className="font-bold">Pre-Order · Ships from {preorderShipLabel}</p>
+                  <p className="mt-0.5 text-[11px] text-amber-800">
+                    This is a pre-order.{" "}
+                    {siteSettings.preorder_online_enabled && !siteSettings.preorder_cod_enabled
+                      ? "Payment is online only. "
+                      : !siteSettings.preorder_online_enabled && siteSettings.preorder_cod_enabled
+                      ? "Payment is Cash on Delivery only. "
+                      : ""}
+                    Your books will be dispatched from {preorderShipLabel}.
+                  </p>
+                </div>
+              )}
               {/* Hidden on mobile — the fixed bottom bar already has this same button there */}
               <button
                 type="button"
@@ -1319,6 +1380,8 @@ export default function CheckoutPage() {
                     ? "Processing Order..."
                     : activeItems.length === 0
                     ? "Cart is Empty"
+                    : preorderOn
+                    ? "Place Pre-Order"
                     : "Place Order"}
                 </span>
               </button>
@@ -1473,6 +1536,8 @@ export default function CheckoutPage() {
                 ? "Placing..."
                 : activeItems.length === 0
                 ? "Cart Empty"
+                : preorderOn
+                ? "Pre-Order"
                 : "Place Order"}
             </span>
           </button>
@@ -1492,13 +1557,15 @@ export default function CheckoutPage() {
 
             <div className="space-y-1">
               <span className="text-xs font-bold text-emerald-600 uppercase tracking-wider">
-                Order Confirmed 🎉
+                {placedShipDate ? "Pre-Order Confirmed 🎉" : "Order Confirmed 🎉"}
               </span>
               <h3 className="text-xl sm:text-2xl font-black text-gray-900">
                 Thank You for Your Order!
               </h3>
               <p className="text-xs text-gray-500">
-                Your book parcel is being prepared with utmost care.
+                {placedShipDate
+                  ? "Your pre-order is confirmed. We will update you on WhatsApp/email and dispatch your books from the date below."
+                  : "Your book parcel is being prepared with utmost care."}
               </p>
             </div>
 
@@ -1509,8 +1576,10 @@ export default function CheckoutPage() {
                 <span className="font-mono font-bold text-gray-900">{placedOrderId}</span>
               </div>
               <div className="flex justify-between items-center">
-                <span className="text-gray-500">Expected Delivery:</span>
-                <span className="font-semibold text-gray-900">In 3-5 Business Days</span>
+                <span className="text-gray-500">{placedShipDate ? "Delivery:" : "Expected Delivery:"}</span>
+                <span className="font-semibold text-gray-900 text-right">
+                  {placedShipDate ? `Pre-Order · Ships from ${placedShipDate}` : "In 3-5 Business Days"}
+                </span>
               </div>
               <div className="flex justify-between items-center">
                 <span className="text-gray-500">Delivery To:</span>

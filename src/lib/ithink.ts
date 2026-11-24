@@ -4,7 +4,7 @@ type Order = {
   id: string; order_number: string; customer_name: string | null; customer_email: string | null;
   customer_phone: string | null; total_amount: number; payment_method: string | null;
   shipping_address: string | null; landmark: string | null; city: string | null;
-  state: string | null; pincode: string | null; shipment_status: string | null;
+  state: string | null; pincode: string | null; shipment_status: string | null; is_preorder: boolean | null;
   shipping_charge: number | null;
 };
 type OrderItem = { product_name: string; product_sku: string | null; quantity: number; unit_price: number };
@@ -88,11 +88,13 @@ export async function createIthinkShipment(orderId: string, overrides: ShipmentO
   if (!config) return { status: "not_configured" as const };
   const admin = createAdminClient();
   const { data: order, error: orderError } = await admin.from("orders")
-    .select("id,order_number,customer_name,customer_email,customer_phone,total_amount,payment_method,shipping_address,landmark,city,state,pincode,shipment_status,shipping_charge")
+    .select("id,order_number,customer_name,customer_email,customer_phone,total_amount,payment_method,shipping_address,landmark,city,state,pincode,shipment_status,shipping_charge,is_preorder")
     .eq("id", orderId).maybeSingle<Order>();
   if (orderError) throw orderError;
   if (!order) throw new Error("Order not found for iThink shipment");
   if (order.shipment_status === "created") return { status: "already_created" as const };
+  // Pre-orders stay unshipped until an admin presses "Release for shipping" (which clears is_preorder).
+  if (order.is_preorder) return { status: "preorder_hold" as const };
   // Manual retries (e.g. an admin re-submitting with corrected dimensions) can restart from "failed", not just "pending".
   const { data: claimed, error: claimError } = await admin.from("orders")
     .update({ shipment_status: "processing", shipment_error: null }).eq("id", orderId).in("shipment_status", ["pending", "failed"])

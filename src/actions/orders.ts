@@ -33,6 +33,22 @@ export async function updateOrderStatus(orderId: string, status: string): Promis
   return { success: true }
 }
 
+/** Lets a held pre-order ship: clears the flag so shipment creation is allowed. Admin-only via row-level security. */
+export async function releasePreorder(orderId: string): Promise<ActionResult> {
+  const supabase = await createClient()
+  const { data, error } = await supabase
+    .from('orders')
+    .update({ is_preorder: false })
+    .eq('id', orderId)
+    .eq('is_preorder', true)
+    .select('id')
+  if (error) return { error: error.message }
+  // RLS filters rows a non-admin may not change, so an empty result means nothing was released.
+  if (!data || data.length === 0) return { error: 'Could not release this order. It may already be released, or you may not have permission.' }
+  revalidatePath('/admin/orders')
+  return { success: true }
+}
+
 // Orders aren't publicly readable, so this runs with the service role — but only ever for the email of the
 // signed-in session, never for an email supplied by the browser.
 export async function getAccountOrders() {

@@ -31,6 +31,7 @@ import {
 } from "lucide-react";
 import { updateOrderStatus, deleteOrder } from "@/actions/orders";
 import { CreateShipmentButton } from "./CreateShipmentButton";
+import { PreorderHold } from "./PreorderHold";
 import { TrackShipmentButton } from "./TrackShipmentButton";
 import { DeleteButton } from "./DeleteButton";
 import { btnSecondary, card, pageTitle } from "./ui";
@@ -73,6 +74,8 @@ export type Order = {
   coupon_code: string | null;
   shipping_charge: number | null;
   cod_fee: number | null;
+  is_preorder?: boolean | null;
+  expected_ship_date?: string | null;
   created_at: string;
   confirmed_at: string | null;
   shipped_at: string | null;
@@ -786,11 +789,21 @@ export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { or
                             <span className="mb-1 block text-xs text-gray-400">
                               {order.shipment_status === "failed" ? "Shipment failed" : "Unfulfilled"}
                             </span>
-                            <CreateShipmentButton
-                              orderId={order.id}
-                              shipmentStatus={order.shipment_status}
-                              isExpress={isExpress}
-                            />
+                            {order.is_preorder ? (
+                              <PreorderHold
+                                orderId={order.id}
+                                shipDate={order.expected_ship_date}
+                                onReleased={() =>
+                                  setOrders((prev) => prev.map((o) => (o.id === order.id ? { ...o, is_preorder: false } : o)))
+                                }
+                              />
+                            ) : (
+                              <CreateShipmentButton
+                                orderId={order.id}
+                                shipmentStatus={order.shipment_status}
+                                isExpress={isExpress}
+                              />
+                            )}
                           </div>
                         )}
                       </div>
@@ -870,6 +883,10 @@ export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { or
             );
             setSelectedOrder((prev) => (prev ? { ...prev, order_status: newStatus } : null));
           }}
+          onPreorderReleased={() => {
+            setOrders((prev) => prev.map((o) => (o.id === selectedOrder.id ? { ...o, is_preorder: false } : o)));
+            setSelectedOrder((prev) => (prev ? { ...prev, is_preorder: false } : null));
+          }}
         />
       )}
     </div>
@@ -919,10 +936,12 @@ function OrderDetailsModal({
   order,
   onClose,
   onStatusChange,
+  onPreorderReleased,
 }: {
   order: Order;
   onClose: () => void;
   onStatusChange: (status: string) => void;
+  onPreorderReleased: () => void;
 }) {
   const isExpress = order.shipping_method === "express";
   const items = order.order_items ?? [];
@@ -1139,11 +1158,15 @@ function OrderDetailsModal({
               </div>
             )}
             <div className="flex flex-wrap gap-2 pt-2">
-              <CreateShipmentButton
-                orderId={order.id}
-                shipmentStatus={order.shipment_status}
-                isExpress={isExpress}
-              />
+              {order.is_preorder ? (
+                <PreorderHold orderId={order.id} shipDate={order.expected_ship_date} onReleased={onPreorderReleased} />
+              ) : (
+                <CreateShipmentButton
+                  orderId={order.id}
+                  shipmentStatus={order.shipment_status}
+                  isExpress={isExpress}
+                />
+              )}
               {order.awb_number && <TrackShipmentButton awb={order.awb_number} />}
             </div>
           </div>

@@ -26,7 +26,7 @@ import {
 } from "lucide-react";
 import { useCartWishlist } from "@/components/providers/CartWishlistProvider";
 import { createClient } from "@/lib/supabase/client";
-import { getSiteSettings, SITE_DEFAULTS } from "@/lib/site-settings";
+import { formatShipDate, getSiteSettings, SITE_DEFAULTS } from "@/lib/site-settings";
 import TrackShipmentInline from "@/components/TrackShipmentInline";
 import { getAccountOrders } from "@/actions/orders";
 import { customerLogout, getCustomerSession } from "@/actions/customer-auth";
@@ -171,7 +171,12 @@ async function fetchAccountOrders(email: string, standardDeliveryDays: string): 
       deliveredDate: order.delivered_at
         ? new Date(order.delivered_at as string).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" })
         : undefined,
-      estimatedDelivery: order.order_status === "delivered" || order.order_status === "cancelled" ? undefined : `Estimated delivery in ${standardDeliveryDays}`,
+      estimatedDelivery:
+        order.order_status === "delivered" || order.order_status === "cancelled"
+          ? undefined
+          : order.is_preorder && formatShipDate(order.expected_ship_date as string | null)
+          ? `Pre-order · ships from ${formatShipDate(order.expected_ship_date as string | null)}`
+          : `Estimated delivery in ${standardDeliveryDays}`,
       shipTo: {
         name: (order.customer_name as string | null) ?? "—",
         phone: (order.customer_phone as string | null) ?? "—",

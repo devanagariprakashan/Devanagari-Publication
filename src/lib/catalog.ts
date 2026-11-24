@@ -60,8 +60,11 @@ export function mapBookRowToItem(
     // Real average/count from approved customer reviews, not an admin-entered number.
     rating: ratingSummary?.average ?? 0,
     reviewsCount: ratingSummary?.count ?? 0,
-    badge: book.badge ?? undefined,
-    badgeColor: book.badge_color ?? undefined,
+    // A pre-order book gets a "PRE-ORDER" badge automatically unless the admin set their own.
+    badge: book.badge ?? (book.is_preorder ? "PRE-ORDER" : undefined),
+    badgeColor: book.badge_color ?? (book.is_preorder && !book.badge ? "bg-amber-500 text-white" : undefined),
+    isPreorder: !!book.is_preorder,
+    releaseDate: book.release_date ?? undefined,
     image: book.image_url ?? "/images/books/image-2.png",
     sampleImages: Array.isArray(book.images) ? book.images.map((value) => String(value)) : [],
     demoFileUrl: book.demo_file_url ?? undefined,

@@ -39,7 +39,7 @@ import { fetchCatalogBooks } from "@/lib/catalog";
 import { useCartWishlist } from "@/components/providers/CartWishlistProvider";
 import { useFeaturedCoupon } from "@/components/providers/FeaturedCouponProvider";
 import { couponDiscountLabel } from "@/lib/coupon-shared";
-import { SITE_DEFAULTS, getSiteSettings } from "@/lib/site-settings";
+import { SITE_DEFAULTS, formatShipDate, getSiteSettings } from "@/lib/site-settings";
 import SampleReaderModal from "@/components/product/SampleReaderModal";
 import BookReviews from "@/components/product/BookReviews";
 
@@ -555,13 +555,20 @@ export default function ProductDetailClient({ id }: ProductDetailClientProps) {
                   </p>
                 </div>
 
-                <div className="flex items-center gap-2 text-xs font-semibold text-emerald-600 bg-emerald-50/80 px-3 py-1.5 rounded-[5px] border border-emerald-100 w-fit">
-                  <span className="relative flex h-2.5 w-2.5">
-                    <span className="animate-ping absolute inline-flex h-full w-full rounded-[5px] bg-emerald-400 opacity-75"></span>
-                    <span className="relative inline-flex rounded-[5px] h-2.5 w-2.5 bg-emerald-500"></span>
-                  </span>
-                  <span>In Stock</span>
-                </div>
+                {book.isPreorder && formatShipDate(book.releaseDate) ? (
+                  <div className="flex items-center gap-2 text-xs font-semibold text-amber-700 bg-amber-50 px-3 py-1.5 rounded-[5px] border border-amber-200 w-fit">
+                    <span className="relative inline-flex rounded-[5px] h-2.5 w-2.5 bg-amber-500"></span>
+                    <span>Pre-order · Ships from {formatShipDate(book.releaseDate)}</span>
+                  </div>
+                ) : (
+                  <div className="flex items-center gap-2 text-xs font-semibold text-emerald-600 bg-emerald-50/80 px-3 py-1.5 rounded-[5px] border border-emerald-100 w-fit">
+                    <span className="relative flex h-2.5 w-2.5">
+                      <span className="animate-ping absolute inline-flex h-full w-full rounded-[5px] bg-emerald-400 opacity-75"></span>
+                      <span className="relative inline-flex rounded-[5px] h-2.5 w-2.5 bg-emerald-500"></span>
+                    </span>
+                    <span>In Stock</span>
+                  </div>
+                )}
               </div>
 
               {/* Middle: Quantity Selector + Add to Cart + Buy Now */}
@@ -592,20 +599,20 @@ export default function ProductDetailClient({ id }: ProductDetailClientProps) {
                 <div className="grid grid-cols-2 sm:flex sm:flex-1 gap-2 sm:gap-3">
                   <button
                     type="button"
-                    onClick={handleAddToCart}
+                    onClick={book.isPreorder ? handleBuyNow : handleAddToCart}
                     className="flex-1 py-3 sm:py-3.5 px-3 sm:px-4 rounded-[5px] bg-[#C61821] hover:bg-[#8F0E15] text-white font-bold text-xs sm:text-sm flex items-center justify-center gap-1.5 sm:gap-2 shadow-md shadow-red-600/15 active:scale-[0.98] transition-all cursor-pointer text-center"
                   >
                     <ShoppingCart size={16} className="shrink-0" />
-                    <span className="truncate">{isCarted ? "Add More" : "Add to Cart"}</span>
+                    <span className="truncate">{book.isPreorder ? "Pre-order Now" : isCarted ? "Add More" : "Add to Cart"}</span>
                   </button>
 
                   <button
                     type="button"
-                    onClick={handleBuyNow}
+                    onClick={book.isPreorder ? handleAddToCart : handleBuyNow}
                     className="flex-1 py-3 sm:py-3.5 px-3 sm:px-4 rounded-[5px] bg-white hover:bg-stone-100 border border-stone-300 text-stone-800 font-bold text-xs sm:text-sm flex items-center justify-center gap-1.5 sm:gap-2 active:scale-[0.98] transition-all cursor-pointer text-center"
                   >
                     <Zap size={16} className="text-stone-700 shrink-0" />
-                    <span className="truncate">Buy Now</span>
+                    <span className="truncate">{book.isPreorder ? (isCarted ? "Add More" : "Add to Cart") : "Buy Now"}</span>
                   </button>
                 </div>
               </div>

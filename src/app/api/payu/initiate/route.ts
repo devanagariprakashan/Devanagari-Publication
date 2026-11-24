@@ -4,6 +4,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { createPayuRequestHash, PAYU_PAYMENT_URL, payuConfig } from "@/lib/payu";
 import { findCoupon } from "@/lib/coupons";
 import { couponDiscount } from "@/lib/coupon-shared";
+import { PREORDER_MIX_MESSAGE, PREORDER_NO_ONLINE_MESSAGE, summarizePreorder } from "@/lib/preorder";
 import { computeShippingCharge, SITE_DEFAULTS, type SiteSettings } from "@/lib/site-settings";
 
 type Item = { id: string; quantity: number };
@@ -31,13 +32,19 @@ export async function POST(request: NextRequest) {
 
     const ids = items.map((item) => item.id);
     const { data: books, error: booksError } = await admin
-      .from("books").select("id,title,price,is_active,in_stock").in("id", ids);
+      .from("books").select("id,title,price,is_active,in_stock,is_preorder,release_date").in("id", ids);
     if (booksError) throw booksError;
     if (!books || books.length !== new Set(ids).size) {
       return NextResponse.json({ error: "One or more books are unavailable" }, { status: 400 });
     }
 
     const byId = new Map(books.map((book) => [book.id, book]));
+    // Pre-order status comes from the stored book rows, never from anything the browser sends.
+    const { preorder, mixed, shipDate } = summarizePreorder(books);
+    if (mixed) return NextResponse.json({ error: PREORDER_MIX_MESSAGE }, { status: 400 });
+    if (preorder && !settings.preorder_online_enabled) {
+      return NextResponse.json({ error: PREORDER_NO_ONLINE_MESSAGE }, { status: 400 });
+    }
     const subtotal = items.reduce((total, item) => {
       const book = byId.get(item.id);
       if (!book || !book.is_active || !book.in_stock || !Number.isInteger(item.quantity) || item.quantity < 1 || item.quantity > 20) {
@@ -61,6 +68,7 @@ export async function POST(request: NextRequest) {
       state: body.state || null, pincode: body.pincode,
       shipping_method: shippingMethod, subtotal_amount: subtotal, discount_amount: discount,
       coupon_code: coupon?.code ?? null, shipping_charge: shipping, cod_fee: 0,
+      is_preorder: preorder, expected_ship_date: preorder ? shipDate : null,
     };
     const { error: orderError } = await admin.from("orders").insert(order);
     if (orderError) throw orderError;

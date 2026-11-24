@@ -1,4 +1,5 @@
 // HTML bodies for the transactional emails. Inline styles only — email clients ignore stylesheets.
+import { formatShipDate } from '@/lib/site-settings'
 
 const BRAND = '#C61821'
 
@@ -69,6 +70,8 @@ export type OrderEmailData = {
   state: string | null
   pincode: string | null
   created_at: string
+  is_preorder?: boolean | null
+  expected_ship_date?: string | null
   items: { product_name: string; quantity: number; unit_price: number }[]
 }
 
@@ -99,13 +102,22 @@ export function orderConfirmationEmail(order: OrderEmailData, siteUrl: string) {
     line(isCod ? 'Amount to pay on delivery' : 'Total paid', money(order.total_amount), true),
   ].join('')
 
+  const shipDate = order.is_preorder ? formatShipDate(order.expected_ship_date) : ''
+  const preorder = Boolean(shipDate)
+
   const html = layout(
-    'Thank you for your order',
-    `<p style="margin:0 0 16px;font-size:14px;line-height:1.6;color:#44403c;">Hi ${escapeHtml(firstName)}, we've received your order and it is being prepared. Here are the details.</p>
+    preorder ? 'Your pre-order is confirmed' : 'Thank you for your order',
+    `<p style="margin:0 0 16px;font-size:14px;line-height:1.6;color:#44403c;">${
+      preorder
+        ? `Hi ${escapeHtml(firstName)}, your pre-order is confirmed. Your books will be dispatched from <strong>${escapeHtml(shipDate)}</strong>, and we will keep you updated. Here are the details.`
+        : `Hi ${escapeHtml(firstName)}, we've received your order and it is being prepared. Here are the details.`
+    }</p>
      <div style="margin:0 0 20px;padding:12px 16px;background:#fafaf9;border:1px solid #e7e5e4;border-radius:8px;font-size:13px;color:#57534e;">
        Order number <strong style="color:#1c1917;">${escapeHtml(order.order_number)}</strong><br>
        Placed on ${escapeHtml(new Date(order.created_at).toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' }))}<br>
-       Payment: <strong style="color:#1c1917;">${isCod ? 'Cash on Delivery' : order.payment_status === 'paid' ? 'Paid online' : 'Online'}</strong>
+       Payment: <strong style="color:#1c1917;">${isCod ? 'Cash on Delivery' : order.payment_status === 'paid' ? 'Paid online' : 'Online'}</strong>${
+         preorder ? `<br>Delivery: <strong style="color:#1c1917;">Pre-Order · Ships from ${escapeHtml(shipDate)}</strong>` : ''
+       }
      </div>
      <table role="presentation" width="100%" cellspacing="0" cellpadding="0">${rows}</table>
      <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="margin-top:12px;">${totals}</table>
@@ -118,7 +130,7 @@ export function orderConfirmationEmail(order: OrderEmailData, siteUrl: string) {
   )
 
   const text = [
-    `Thank you for your order, ${firstName}!`,
+    preorder ? `Your pre-order is confirmed, ${firstName}! Ships from ${shipDate}.` : `Thank you for your order, ${firstName}!`,
     `Order ${order.order_number}`,
     ...order.items.map((i) => `${i.product_name} x ${i.quantity} - ${money(i.unit_price * i.quantity)}`),
     `${isCod ? 'Amount to pay on delivery' : 'Total paid'}: ${money(order.total_amount)}`,
@@ -126,5 +138,57 @@ export function orderConfirmationEmail(order: OrderEmailData, siteUrl: string) {
     `Track your order: ${siteUrl}/account`,
   ].join('\n')
 
-  return { subject: `Order confirmed - ${order.order_number}`, html, text }
+  return { subject: `${preorder ? 'Pre-order confirmed' : 'Order confirmed'} - ${order.order_number}`, html, text }
+}
+
+export type AdminOrderEmailData = OrderEmailData & { customer_email: string | null; customer_phone: string | null }
+
+/** Internal "new order received" alert for the shop owner. */
+export function adminNewOrderEmail(order: AdminOrderEmailData, siteUrl: string) {
+  const isCod = order.payment_method === 'cod'
+  const address = [order.shipping_address, order.landmark, order.city, [order.state, order.pincode].filter(Boolean).join(' - ')]
+    .filter(Boolean)
+    .join(', ')
+
+  const rows = order.items
+    .map(
+      (item) => `<tr>
+        <td style="padding:8px 0;border-bottom:1px solid #f5f5f4;font-size:14px;color:#1c1917;">${escapeHtml(item.product_name)}<br><span style="font-size:12px;color:#78716c;">Qty ${item.quantity} x ${money(item.unit_price)}</span></td>
+        <td align="right" style="padding:8px 0;border-bottom:1px solid #f5f5f4;font-size:14px;font-weight:bold;color:#1c1917;">${money(item.unit_price * item.quantity)}</td>
+      </tr>`,
+    )
+    .join('')
+
+  const paymentLabel = isCod ? 'Cash on Delivery (collect on delivery)' : order.payment_status === 'paid' ? 'Paid online' : 'Online'
+  const shipDate = order.is_preorder ? formatShipDate(order.expected_ship_date) : ''
+  const preorderLine = shipDate ? `Pre-order, ships from ${shipDate}. Held until you press "Release for shipping" in Orders.` : ''
+
+  const html = layout(
+    `New order ${order.order_number}`,
+    `<div style="margin:0 0 20px;padding:12px 16px;background:#fafaf9;border:1px solid #e7e5e4;border-radius:8px;font-size:13px;line-height:1.7;color:#57534e;">
+       Order number: <strong style="color:#1c1917;">${escapeHtml(order.order_number)}</strong><br>
+       Total: <strong style="color:#1c1917;">${money(order.total_amount)}</strong><br>
+       Payment: <strong style="color:#1c1917;">${escapeHtml(paymentLabel)}</strong><br>
+       Shipping: ${escapeHtml(order.shipping_method || 'standard')}${order.coupon_code ? `<br>Coupon: ${escapeHtml(order.coupon_code)}` : ''}${preorderLine ? `<br><strong style="color:#b45309;">${escapeHtml(preorderLine)}</strong>` : ''}
+     </div>
+     <table role="presentation" width="100%" cellspacing="0" cellpadding="0">${rows}</table>
+     <p style="margin:20px 0 4px;font-size:13px;font-weight:bold;color:#1c1917;">Customer</p>
+     <p style="margin:0 0 16px;font-size:13px;line-height:1.6;color:#57534e;">${escapeHtml(order.customer_name)}<br>${escapeHtml(order.customer_email)}<br>${escapeHtml(order.customer_phone)}</p>
+     <p style="margin:0 0 4px;font-size:13px;font-weight:bold;color:#1c1917;">Delivery address</p>
+     <p style="margin:0 0 20px;font-size:13px;line-height:1.6;color:#57534e;">${escapeHtml(address)}</p>
+     <div style="text-align:center;margin:24px 0 8px;">
+       <a href="${escapeHtml(siteUrl)}/admin/orders" style="display:inline-block;padding:12px 28px;background:${BRAND};color:#ffffff;text-decoration:none;border-radius:8px;font-size:14px;font-weight:bold;">Open admin orders</a>
+     </div>`,
+  )
+
+  const text = [
+    `New order ${order.order_number} - ${money(order.total_amount)} (${paymentLabel})`,
+    ...(preorderLine ? [preorderLine] : []),
+    ...order.items.map((i) => `${i.product_name} x ${i.quantity} - ${money(i.unit_price * i.quantity)}`),
+    `Customer: ${order.customer_name} | ${order.customer_email} | ${order.customer_phone}`,
+    `Deliver to: ${address}`,
+    `Admin: ${siteUrl}/admin/orders`,
+  ].join('\n')
+
+  return { subject: `${shipDate ? 'New PRE-ORDER' : 'New order'} ${order.order_number} - ${money(order.total_amount)}`, html, text }
 }

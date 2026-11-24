@@ -105,6 +105,8 @@ export function BookForm({
   const [isFeatured, setIsFeatured] = useState<boolean>(book?.is_featured ?? false);
   const [showInHero, setShowInHero] = useState<boolean>(book?.show_in_hero ?? false);
   const [isActive, setIsActive] = useState<boolean>(book?.is_active ?? true);
+  const [isPreorder, setIsPreorder] = useState<boolean>(book?.is_preorder ?? false);
+  const [releaseDate, setReleaseDate] = useState<string>(book?.release_date ?? "");
 
   useEffect(() => {
     const supabase = createClient();
@@ -721,6 +723,41 @@ export function BookForm({
             label="Video (YouTube or MP4 link)"
             kind="video"
             initialValue={demoVideoUrl}
+          />
+        </div>
+      </div>
+
+      {/* Pre-order */}
+      <div className={card + " border-2 border-amber-300 p-6"}>
+        <h2 className="mb-1 text-lg font-semibold text-gray-900">Pre-order</h2>
+        <p className="mb-4 text-xs text-gray-500">
+          Turn this on for a book that has not been dispatched yet. Customers see &quot;Pre-order&quot; with the release date,
+          and the order is held from shipping until you press &quot;Release for shipping&quot; in Orders. Which payment modes
+          pre-orders can use is set in Settings &rarr; Pre-order Payments. Pre-order books can only be ordered together with
+          other pre-order books.
+        </p>
+        <label className="flex items-center gap-2 text-sm font-medium text-gray-700">
+          <input
+            type="checkbox"
+            name="is_preorder"
+            checked={isPreorder}
+            onChange={(e) => setIsPreorder(e.target.checked)}
+            className="h-4 w-4 rounded border-gray-300"
+          />
+          This book is available for pre-order
+        </label>
+        <div className="mt-4">
+          <label className="block text-sm font-medium text-gray-700" htmlFor="release_date">
+            Release / ships-from date {isPreorder && <span className="text-red-600">*</span>}
+          </label>
+          <input
+            id="release_date"
+            name="release_date"
+            type="date"
+            value={releaseDate}
+            onChange={(e) => setReleaseDate(e.target.value)}
+            required={isPreorder}
+            className="mt-1 w-full rounded-md border border-gray-300 px-3 py-2 text-sm sm:max-w-xs"
           />
         </div>
       </div>

@@ -42,6 +42,9 @@ export interface BookItem {
   sampleImages?: string[];
   demoFileUrl?: string;
   demoVideoUrl?: string;
+  isPreorder?: boolean;
+  /** YYYY-MM-DD the book ships from; only meaningful when isPreorder. */
+  releaseDate?: string;
 }
 
 export const ALL_BOOKS: BookItem[] = [
