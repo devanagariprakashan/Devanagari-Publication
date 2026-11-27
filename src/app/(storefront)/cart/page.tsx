@@ -289,10 +289,10 @@ export default function CartPage() {
                     return (
                       <div
                         key={item.id}
-                        className="p-3 sm:p-3.5 hover:bg-red-50/15 transition-colors flex gap-3 sm:gap-4 items-center group"
+                        className="p-3 sm:p-3.5 hover:bg-red-50/15 transition-colors flex flex-col sm:flex-row gap-3 sm:gap-4 sm:items-center group"
                       >
-                        {/* Book Thumbnail (Compact & Crisp) */}
-                        <div className="w-13 h-18 sm:w-16 sm:h-[84px] shrink-0 bg-gray-50/80 rounded-lg p-0.5 flex items-center justify-center border border-gray-150 overflow-hidden shadow-2xs group-hover:border-red-150 transition-colors">
+                        {/* Book Thumbnail */}
+                        <div className="w-full h-52 sm:w-24 sm:h-32 shrink-0 bg-gray-50/80 rounded-lg p-2 sm:p-0.5 flex items-center justify-center border border-gray-150 overflow-hidden shadow-2xs group-hover:border-red-150 transition-colors">
                           <img
                             src={item.image || "/images/books/image-2.png"}
                             alt={item.title}
@@ -301,7 +301,7 @@ export default function CartPage() {
                         </div>
 
                         {/* Details & Controls */}
-                        <div className="flex-1 min-w-0 flex flex-col justify-between py-0.5">
+                        <div className="sm:flex-1 min-w-0 flex flex-col justify-between py-0.5">
                           {/* Row 1: Badges, Title & Delete */}
                           <div className="flex items-start justify-between gap-2">
                             <div className="min-w-0 flex-1">
@@ -317,11 +317,12 @@ export default function CartPage() {
                                   </span>
                                 )}
                               </div>
-                              <h4 className="font-bold text-xs sm:text-sm text-gray-900 leading-snug line-clamp-1 group-hover:text-[#C61821] transition-colors">
+                              {/* Roomy line-height: Devanagari matras get clipped with tight leading */}
+                              <h4 className="font-bold text-xs sm:text-sm text-gray-900 leading-normal sm:leading-normal line-clamp-2 group-hover:text-[#C61821] transition-colors">
                                 {item.title}
                               </h4>
                               {item.hindiTitle && (
-                                <p className="text-[11px] text-gray-500 font-devanagari line-clamp-1 leading-tight mt-0.5">
+                                <p className="text-[11px] text-gray-500 font-devanagari truncate leading-relaxed mt-0.5">
                                   {item.hindiTitle}
                                 </p>
                               )}
@@ -355,7 +356,7 @@ export default function CartPage() {
                           </div>
 
                           {/* Row 2: Quantity Stepper & Price Row */}
-                          <div className="flex items-center justify-between gap-2 mt-2 pt-1.5 border-t border-gray-50">
+                          <div className="flex flex-wrap items-center justify-between gap-2 mt-2 pt-1.5 border-t border-gray-50">
                             {/* Stepper */}
                             <div className="flex items-center border border-gray-200/90 rounded-md bg-gray-50/80 p-0.5">
                               <button
@@ -380,7 +381,7 @@ export default function CartPage() {
                             </div>
 
                             {/* Price Breakdown */}
-                            <div className="flex items-baseline gap-2 justify-end">
+                            <div className="flex items-baseline gap-2 justify-end ml-auto">
                               {discount > 0 && (
                                 <span className="text-[9.5px] font-bold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-100/60 leading-none">
                                   {discount}% OFF

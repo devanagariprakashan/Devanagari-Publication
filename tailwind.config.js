@@ -8,6 +8,16 @@ module.exports = {
   ],
   theme: {
     extend: {
+      // Steps used in the markup that Tailwind 3 doesn't ship by default.
+      // Without these, classes like `w-13 h-18` generate no CSS at all.
+      spacing: {
+        4.5: "1.125rem",
+        5.5: "1.375rem",
+        13: "3.25rem",
+        15: "3.75rem",
+        18: "4.5rem",
+        22: "5.5rem",
+      },
       colors: {
         brand: {
           DEFAULT: "#C61821",
