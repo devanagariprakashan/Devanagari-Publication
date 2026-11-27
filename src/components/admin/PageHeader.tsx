@@ -114,15 +114,13 @@ export function StatCards({ items, id }: { items: StatItem[]; id: string }) {
         const Icon = item.icon;
         return (
           <div key={item.label} className={`${card} bg-gradient-to-br ${tone.bg} to-white p-4`}>
-            <div className="flex items-start gap-3">
+            <div className="flex items-center gap-3">
               <div className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${tone.tile}`}>
                 <Icon className="h-5 w-5" />
               </div>
-              <div className="min-w-0 flex-1">
-                <p className="text-sm text-gray-600">{item.label}</p>
-                <p className="truncate text-2xl font-bold text-gray-900">{item.value}</p>
-              </div>
+              <p className="min-w-0 text-sm leading-tight text-gray-600">{item.label}</p>
             </div>
+            <p className="mt-3 text-lg font-bold tabular-nums text-gray-900 [overflow-wrap:anywhere] sm:text-2xl">{item.value}</p>
             {(item.sub || item.spark) && (
               <div className="mt-2 flex items-end justify-between gap-2">
                 <p className="text-xs text-gray-400">{item.sub}</p>

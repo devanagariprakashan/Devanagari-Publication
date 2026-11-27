@@ -30,6 +30,7 @@ import {
   PackageSearch,
 } from "lucide-react";
 import { updateOrderStatus, deleteOrder } from "@/actions/orders";
+import { paymentBucket } from "@/lib/order-payment";
 import { CreateShipmentButton } from "./CreateShipmentButton";
 import { PreorderHold } from "./PreorderHold";
 import { TrackShipmentButton } from "./TrackShipmentButton";
@@ -164,22 +165,33 @@ export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { or
 
   const stats = useMemo(() => {
     const totalOrders = orders.length;
-    const nonCancelled = orders.filter((o) => o.order_status !== "cancelled");
-    const grossRevenue = nonCancelled.reduce((sum, o) => sum + (Number(o.total_amount) || 0), 0);
+    // Revenue is money actually received; unpaid orders are totalled separately.
+    const paid = orders.filter((o) => paymentBucket(o) === "paid");
+    const unpaid = orders.filter((o) => paymentBucket(o) === "pending");
+    const paidRevenue = paid.reduce((sum, o) => sum + (Number(o.total_amount) || 0), 0);
+    const pendingAmount = unpaid.reduce((sum, o) => sum + (Number(o.total_amount) || 0), 0);
     const pendingOrders = orders.filter(
       (o) => o.order_status === "pending" || o.order_status === "confirmed"
     ).length;
     const shippedOrders = orders.filter((o) => o.order_status === "shipped").length;
     const deliveredOrders = orders.filter((o) => o.order_status === "delivered").length;
-    const aov = nonCancelled.length > 0 ? Math.round(grossRevenue / nonCancelled.length) : 0;
 
-    return { totalOrders, grossRevenue, pendingOrders, shippedOrders, deliveredOrders, aov };
+    return {
+      totalOrders,
+      paidRevenue,
+      paidCount: paid.length,
+      pendingAmount,
+      pendingPaymentCount: unpaid.length,
+      pendingOrders,
+      shippedOrders,
+      deliveredOrders,
+    };
   }, [orders]);
 
   // Revenue vs the previous month, shown on the Total Revenue card.
   const trends = useMemo(() => {
     const now = new Date();
-    const live = (o: Order) => o.order_status !== "cancelled" && o.order_status !== "payment_failed";
+    const live = (o: Order) => paymentBucket(o) === "paid";
     const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
     const startOfLastMonth = new Date(now.getFullYear(), now.getMonth() - 1, 1);
     const sumBetween = (from: Date, to: Date) =>
@@ -375,23 +387,31 @@ export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { or
       </div>
 
       {/* KPI cards */}
-      <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
+      <div className="grid grid-cols-2 gap-4 lg:grid-cols-3 2xl:grid-cols-6">
         {[
           {
-            label: "Total Revenue",
-            value: `₹${stats.grossRevenue.toLocaleString("en-IN")}`,
+            label: "Paid Revenue",
+            value: `₹${stats.paidRevenue.toLocaleString("en-IN")}`,
             icon: IndianRupee,
             bg: "from-rose-50 to-white",
             tile: "bg-rose-100 text-rose-600",
             sub:
               trends.change === null ? (
-                <span className="whitespace-nowrap text-gray-400">No sales last month</span>
+                <span className="whitespace-nowrap text-gray-400">{stats.paidCount} paid orders</span>
               ) : (
                 <span className={`inline-flex items-center gap-0.5 whitespace-nowrap font-medium ${trends.change < 0 ? "text-red-600" : "text-green-600"}`}>
                   {trends.change < 0 ? <ArrowDownRight className="h-3.5 w-3.5 shrink-0" /> : <ArrowUpRight className="h-3.5 w-3.5 shrink-0" />}
                   {Math.round(Math.abs(trends.change))}% vs last month
                 </span>
               ),
+          },
+          {
+            label: "Unpaid Amount",
+            value: `₹${stats.pendingAmount.toLocaleString("en-IN")}`,
+            icon: AlertCircle,
+            bg: "from-orange-50 to-white",
+            tile: "bg-orange-100 text-orange-600",
+            sub: <span className="text-gray-400">{stats.pendingPaymentCount} orders pending</span>,
           },
           {
             label: "Total Orders",
@@ -429,23 +449,22 @@ export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { or
               </span>
             ),
           },
-        ].map((kpi, index) => {
+        ].map((kpi) => {
           const Icon = kpi.icon;
           return (
             <div
               key={kpi.label}
-              className={`${card} bg-gradient-to-br ${kpi.bg} ${index === 4 ? "col-span-2 sm:col-span-1" : ""} p-4`}
+              className={`${card} bg-gradient-to-br ${kpi.bg} p-4`}
             >
-              <div className="flex items-start gap-3">
+              {/* The value gets the full card width, so large amounts are never cut off */}
+              <div className="flex items-center gap-3">
                 <div className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${kpi.tile}`}>
                   <Icon className="h-5 w-5" />
                 </div>
-                <div className="min-w-0 flex-1">
-                  <p className="text-sm text-gray-600">{kpi.label}</p>
-                  <p className="truncate text-2xl font-bold text-gray-900">{kpi.value}</p>
-                </div>
+                <p className="min-w-0 text-sm leading-tight text-gray-600">{kpi.label}</p>
               </div>
-              <p className="mt-2 text-xs">{kpi.sub}</p>
+              <p className="mt-3 text-lg font-bold tabular-nums text-gray-900 [overflow-wrap:anywhere] sm:text-2xl">{kpi.value}</p>
+              <p className="mt-1 text-xs">{kpi.sub}</p>
             </div>
           );
         })}

@@ -16,10 +16,12 @@ import {
   ArrowUpRight,
   ArrowDownRight,
   ChevronRight,
+  Clock,
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/server";
 import { btnPrimary, btnSecondary, card, tableTd, tableTh } from "@/components/admin/ui";
 import { SalesChart, type SalesDay } from "@/components/admin/DashboardCharts";
+import { paymentBucket } from "@/lib/order-payment";
 
 const SECONDARY_STATS = [
   { label: "Categories", table: "categories", icon: Folder, href: "/admin/categories", tone: "bg-emerald-100 text-emerald-700" },
@@ -78,7 +80,7 @@ export default async function AdminDashboardPage({ searchParams }: { searchParam
   const [ordersRes, unreadInquiriesRes, booksRes, outOfStockRes, toShipRes, secondaryCounts, itemsRes] = await Promise.all([
     supabase
       .from("orders")
-      .select("id, order_number, customer_name, customer_email, total_amount, order_status, created_at")
+      .select("id, order_number, customer_name, customer_email, total_amount, order_status, payment_status, payment_method, created_at")
       .order("created_at", { ascending: false }),
     supabase.from("inquiries").select("id", { count: "exact", head: true }).eq("status", "unread"),
     supabase.from("books").select("created_at"),
@@ -107,12 +109,15 @@ export default async function AdminDashboardPage({ searchParams }: { searchParam
   const now = new Date();
   const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
   const startOfLastMonth = new Date(now.getFullYear(), now.getMonth() - 1, 1);
-  const liveOrders = orders.filter((o) => o.order_status !== "cancelled" && o.order_status !== "payment_failed");
-  const totalRevenue = liveOrders.reduce((sum, o) => sum + Number(o.total_amount), 0);
-  const monthRevenue = liveOrders
+  // Revenue is money actually received; unpaid orders are totalled separately.
+  const paidOrders = orders.filter((o) => paymentBucket(o) === "paid");
+  const pendingPayments = orders.filter((o) => paymentBucket(o) === "pending");
+  const totalRevenue = paidOrders.reduce((sum, o) => sum + Number(o.total_amount), 0);
+  const pendingAmount = pendingPayments.reduce((sum, o) => sum + Number(o.total_amount), 0);
+  const monthRevenue = paidOrders
     .filter((o) => new Date(o.created_at) >= startOfMonth)
     .reduce((sum, o) => sum + Number(o.total_amount), 0);
-  const lastMonthRevenue = liveOrders
+  const lastMonthRevenue = paidOrders
     .filter((o) => {
       const d = new Date(o.created_at);
       return d >= startOfLastMonth && d < startOfMonth;
@@ -129,7 +134,7 @@ export default async function AdminDashboardPage({ searchParams }: { searchParam
 
   // Per-day series for the sales chart.
   const revenueByDay = new Map<string, { revenue: number; orders: number }>();
-  for (const o of liveOrders) {
+  for (const o of paidOrders) {
     const key = dayKey(new Date(o.created_at));
     const entry = revenueByDay.get(key) ?? { revenue: 0, orders: 0 };
     entry.revenue += Number(o.total_amount);
@@ -164,17 +169,37 @@ export default async function AdminDashboardPage({ searchParams }: { searchParam
 
   const kpis = [
     {
-      label: "Total Revenue",
+      label: "Paid Revenue",
       value: money(totalRevenue),
       icon: IndianRupee,
       tone: "bg-rose-100 text-rose-600",
       href: "/admin/orders",
       sub: (
-        <span className={`inline-flex items-center gap-0.5 font-medium ${monthChange < 0 ? "text-red-600" : "text-green-600"}`}>
-          {monthChange < 0 ? <ArrowDownRight className="h-3.5 w-3.5" /> : <ArrowUpRight className="h-3.5 w-3.5" />}
-          {monthChange >= 0 ? "+" : ""}
-          {Math.round(monthChange)}% this month
-        </span>
+        <>
+          <span className="block text-stone-400">
+            {paidOrders.length} order{paidOrders.length === 1 ? "" : "s"}
+          </span>
+          <span className={`mt-0.5 flex items-center gap-0.5 whitespace-nowrap font-medium ${monthChange < 0 ? "text-red-600" : "text-green-600"}`}>
+            {monthChange < 0 ? <ArrowDownRight className="h-3.5 w-3.5 shrink-0" /> : <ArrowUpRight className="h-3.5 w-3.5 shrink-0" />}
+            {monthChange >= 0 ? "+" : ""}
+            {Math.round(monthChange)}% this month
+          </span>
+        </>
+      ),
+    },
+    {
+      label: "Unpaid Amount",
+      value: money(pendingAmount),
+      icon: Clock,
+      tone: "bg-orange-100 text-orange-600",
+      href: "/admin/orders",
+      sub: (
+        <>
+          <span className="block text-stone-400">
+            {pendingPayments.length} order{pendingPayments.length === 1 ? "" : "s"}
+          </span>
+          <span className="mt-0.5 block whitespace-nowrap font-medium text-orange-600">Not received yet</span>
+        </>
       ),
     },
     {
@@ -238,19 +263,20 @@ export default async function AdminDashboardPage({ searchParams }: { searchParam
       </section>
 
       {/* KPI cards */}
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-5">
         {kpis.map((kpi) => {
           const Icon = kpi.icon;
           return (
-            <Link key={kpi.label} href={kpi.href} className={card + " flex items-center gap-4 p-5 transition hover:shadow-md"}>
-              <IconTile tone={kpi.tone}>
-                <Icon className="h-5 w-5" />
-              </IconTile>
-              <div className="min-w-0 flex-1">
-                <p className="text-sm text-stone-500">{kpi.label}</p>
-                <p className="mt-0.5 text-2xl font-bold text-stone-900">{kpi.value}</p>
-                <p className="mt-0.5 text-xs">{kpi.sub}</p>
+            <Link key={kpi.label} href={kpi.href} className={card + " min-w-0 p-5 transition hover:shadow-md"}>
+              {/* The value gets the full card width, so large amounts are never cut off */}
+              <div className="flex items-center gap-3">
+                <IconTile tone={kpi.tone}>
+                  <Icon className="h-5 w-5" />
+                </IconTile>
+                <p className="min-w-0 text-sm leading-tight text-stone-500">{kpi.label}</p>
               </div>
+              <p className="mt-3 text-2xl font-bold tabular-nums text-stone-900 [overflow-wrap:anywhere]">{kpi.value}</p>
+              <p className="mt-1 text-xs">{kpi.sub}</p>
             </Link>
           );
         })}
@@ -263,7 +289,7 @@ export default async function AdminDashboardPage({ searchParams }: { searchParam
             <div>
               <h3 className="text-base font-semibold text-stone-900">Sales Overview</h3>
               <p className="mt-0.5 text-sm text-stone-500">
-                <span className="font-semibold text-stone-900">{money(rangeRevenue)}</span> from {rangeOrders} order
+                <span className="font-semibold text-stone-900">{money(rangeRevenue)}</span> from {rangeOrders} paid order
                 {rangeOrders === 1 ? "" : "s"} in the last {rangeDays} days
               </p>
             </div>

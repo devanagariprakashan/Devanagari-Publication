@@ -3,6 +3,7 @@ import { btnSecondary, card, inputCls, tableTd, tableTh } from "@/components/adm
 import { EmptyRow, PageHeader, StatCards } from "@/components/admin/PageHeader";
 import { IndianRupee, Repeat, Search, TrendingUp, Users } from "lucide-react";
 import Link from "next/link";
+import { paymentBucket } from "@/lib/order-payment";
 
 type SearchParams = Promise<{ q?: string }>;
 
@@ -26,14 +27,14 @@ export default async function CustomersPage({ searchParams }: { searchParams: Se
   const supabase = await createClient();
   const { data: orders } = await supabase
     .from("orders")
-    .select("customer_name, customer_email, customer_phone, city, total_amount, order_status, created_at")
+    .select("customer_name, customer_email, customer_phone, city, total_amount, order_status, payment_status, payment_method, created_at")
     .order("created_at", { ascending: false });
 
   const byEmail = new Map<string, Customer>();
   for (const o of orders ?? []) {
     const email = (o.customer_email ?? "").toLowerCase();
     if (!email) continue;
-    const counts = o.order_status !== "cancelled" && o.order_status !== "payment_failed";
+    const counts = paymentBucket(o) === "paid";
     const existing = byEmail.get(email);
     if (existing) {
       existing.orders += 1;
@@ -64,7 +65,7 @@ export default async function CustomersPage({ searchParams }: { searchParams: Se
     <div className="space-y-6">
       <PageHeader
         title="Customers"
-        description="Everyone who has placed an order, grouped by email. Cancelled and failed orders don't count towards spend."
+        description="Everyone who has placed an order, grouped by email. Only paid orders count towards spend."
       />
 
       <StatCards
@@ -72,7 +73,7 @@ export default async function CustomersPage({ searchParams }: { searchParams: Se
         items={[
           { label: "Total Customers", value: all.length, icon: Users, tone: "rose", sub: "All time" },
           { label: "Repeat Customers", value: repeat, icon: Repeat, tone: "blue", sub: all.length ? `${Math.round((repeat / all.length) * 100)}% of customers` : "0%" },
-          { label: "Total Spend", value: money(totalSpent), icon: IndianRupee, tone: "emerald", sub: "Excl. cancelled & failed" },
+          { label: "Total Spend", value: money(totalSpent), icon: IndianRupee, tone: "emerald", sub: "Paid orders only" },
           { label: "Avg. per Customer", value: money(all.length ? totalSpent / all.length : 0), icon: TrendingUp, tone: "violet", sub: "Lifetime value" },
         ]}
       />
