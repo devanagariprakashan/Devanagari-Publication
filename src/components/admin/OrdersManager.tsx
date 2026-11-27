@@ -1,6 +1,6 @@
 ﻿"use client";
 
-import { useState, useMemo, useEffect, useTransition } from "react";
+import { useState, useMemo, useEffect, useRef, useTransition } from "react";
 import Link from "next/link";
 import {
   ShoppingBag,
@@ -142,6 +142,8 @@ const STATUS_OPTIONS = [
   { value: "cancelled", label: "Cancelled" },
 ];
 
+const PAGE_SIZES = [25, 50, 100];
+
 export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { orders: Order[]; initialQuery?: string }) {
   const [orders, setOrders] = useState<Order[]>(initialOrders);
   const [searchQuery, setSearchQuery] = useState(initialQuery);
@@ -152,6 +154,9 @@ export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { or
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [dateFilter, setDateFilter] = useState<"all" | "today" | "7d" | "30d" | "month">("all");
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
+  const [pageSize, setPageSize] = useState(PAGE_SIZES[0]);
+  const [pageState, setPageState] = useState({ key: "", page: 1 });
+  const tableRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     setOrders(initialOrders);
@@ -302,9 +307,28 @@ export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { or
       });
   }, [orders, selectedStatusTab, paymentFilter, dateFilter, searchQuery, sortBy]);
 
-  const allVisibleSelected = filteredOrders.length > 0 && filteredOrders.every((o) => selectedIds.has(o.id));
+  // Only one page of rows is rendered; thousands at once freeze the browser. Totals, search and export still use every order.
+  const filterKey = [selectedStatusTab, paymentFilter, dateFilter, searchQuery, sortBy, pageSize].join("|");
+  const totalPages = Math.max(1, Math.ceil(filteredOrders.length / pageSize));
+  // Changing any filter starts again from page 1.
+  const page = Math.min(pageState.key === filterKey ? pageState.page : 1, totalPages);
+  const pageStart = (page - 1) * pageSize;
+  const pageOrders = filteredOrders.slice(pageStart, pageStart + pageSize);
+  const goToPage = (next: number) => {
+    setPageState({ key: filterKey, page: next });
+    tableRef.current?.scrollIntoView({ block: "start" });
+  };
+
+  const allVisibleSelected = pageOrders.length > 0 && pageOrders.every((o) => selectedIds.has(o.id));
   const toggleAll = () => {
-    setSelectedIds(allVisibleSelected ? new Set() : new Set(filteredOrders.map((o) => o.id)));
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      for (const o of pageOrders) {
+        if (allVisibleSelected) next.delete(o.id);
+        else next.add(o.id);
+      }
+      return next;
+    });
   };
   const toggleOne = (id: string) => {
     setSelectedIds((prev) => {
@@ -576,12 +600,12 @@ export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { or
       </div>
 
       {/* Orders table */}
-      <div className={card + " overflow-hidden"}>
+      <div ref={tableRef} className={card + " scroll-mt-20 overflow-hidden"}>
         <div className="overflow-x-auto">
           <table className="w-full border-collapse text-left">
             <thead>
               <tr className="whitespace-nowrap border-b border-gray-200 bg-gray-50 text-xs font-semibold uppercase tracking-wider text-gray-500">
-                <th className="w-10 px-3 py-3">
+                <th className="w-8 px-2 py-3">
                   <input
                     type="checkbox"
                     checked={allVisibleSelected}
@@ -590,18 +614,17 @@ export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { or
                     className="h-4 w-4 cursor-pointer rounded border-gray-300 text-brand-600 focus:ring-brand-500"
                   />
                 </th>
-                <th className="px-3 py-3">Order #</th>
-                <th className="px-3 py-3">Customer</th>
-                <th className="px-3 py-3">Items</th>
-                <th className="px-3 py-3">Total & Payment</th>
-                <th className="px-3 py-3">Status</th>
-                <th className="px-3 py-3">Shipment</th>
-                <th className="px-3 py-3">Date</th>
-                <th className="px-3 py-3 text-right">Actions</th>
+                <th className="px-2 py-3">Order #</th>
+                <th className="px-2 py-3">Customer</th>
+                <th className="px-2 py-3">Items</th>
+                <th className="px-2 py-3">Payment</th>
+                <th className="px-2 py-3">Status</th>
+                <th className="px-2 py-3">Shipment</th>
+                <th className="px-2 py-3 text-right">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100 text-sm">
-              {filteredOrders.map((order) => {
+              {pageOrders.map((order) => {
                 const isPaid = order.payment_status?.toLowerCase() === "paid";
                 const isCOD =
                   order.payment_method?.toLowerCase().includes("cod") ||
@@ -618,7 +641,7 @@ export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { or
 
                 return (
                   <tr key={order.id} className={selectedIds.has(order.id) ? "bg-rose-50/50" : "transition hover:bg-rose-50/30"}>
-                    <td className="w-10 px-3 py-3 align-top">
+                    <td className="w-8 px-2 py-3 align-top">
                       <input
                         type="checkbox"
                         checked={selectedIds.has(order.id)}
@@ -628,7 +651,7 @@ export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { or
                       />
                     </td>
                     {/* Order number */}
-                    <td className="px-3 py-3 align-top">
+                    <td className="px-2 py-3 align-top">
                       <div className="space-y-1">
                         <div className="flex items-center gap-1.5">
                           <span className="whitespace-nowrap rounded bg-gray-100 px-2 py-0.5 font-mono text-xs font-semibold text-gray-900">
@@ -659,16 +682,24 @@ export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { or
                             {needsPriorityDispatch(order) ? "Express · Dispatch Now" : "Express"}
                           </span>
                         )}
+                        <div className="whitespace-nowrap text-xs">
+                          <div className="font-medium text-gray-700">
+                            {new Date(order.created_at).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}
+                          </div>
+                          <div className="mt-0.5 text-gray-400">
+                            {new Date(order.created_at).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })}
+                          </div>
+                        </div>
                       </div>
                     </td>
 
                     {/* Customer */}
-                    <td className="px-3 py-3 align-top">
-                      <div className="flex items-start gap-3">
-                        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gray-200 text-xs font-semibold text-gray-600">
+                    <td className="px-2 py-3 align-top">
+                      <div className="flex items-start gap-2">
+                        <div className="hidden h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gray-200 text-xs font-semibold text-gray-600 2xl:flex">
                           {initials}
                         </div>
-                        <div className="min-w-0 max-w-[200px] space-y-0.5">
+                        <div className="min-w-0 max-w-[170px] space-y-0.5 2xl:max-w-[210px]">
                           <p className="truncate font-medium text-gray-900">
                             {order.customer_name ?? "Guest"}
                           </p>
@@ -698,9 +729,11 @@ export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { or
                             )}
                           </div>
                           {order.city && (
-                            <span className="inline-flex items-center gap-1 whitespace-nowrap pt-0.5 text-xs text-gray-400">
+                            <span className="flex items-center gap-1 pt-0.5 text-xs text-gray-400" title={`${order.city}, ${order.state ?? ""}`}>
                               <MapPin className="h-3 w-3 shrink-0" />
-                              {order.city}, {order.state ?? ""}
+                              <span className="truncate">
+                                {order.city}, {order.state ?? ""}
+                              </span>
                             </span>
                           )}
                         </div>
@@ -708,7 +741,7 @@ export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { or
                     </td>
 
                     {/* Items */}
-                    <td className="px-3 py-3 align-top">
+                    <td className="px-2 py-3 align-top">
                       <div className="space-y-1.5">
                         <div className="flex items-center -space-x-2">
                           {(order.order_items ?? []).slice(0, 3).map((item, idx) => {
@@ -736,7 +769,7 @@ export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { or
                             </span>
                           )}
                         </div>
-                        <p className="line-clamp-2 max-w-[140px] text-xs font-medium text-gray-700" title={order.order_items?.[0]?.product_name}>
+                        <p className="line-clamp-2 max-w-[110px] text-xs font-medium leading-relaxed text-gray-700" title={order.order_items?.[0]?.product_name}>
                           {order.order_items?.[0]?.product_name ?? "Book"}
                         </p>
                         <span className="block text-xs text-gray-400">
@@ -749,7 +782,7 @@ export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { or
                     </td>
 
                     {/* Total & payment */}
-                    <td className="px-3 py-3 align-top">
+                    <td className="px-2 py-3 align-top">
                       <div className="space-y-1">
                         <span className="font-semibold text-gray-900">
                           ₹{order.total_amount?.toLocaleString("en-IN")}
@@ -776,7 +809,7 @@ export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { or
                     </td>
 
                     {/* Status */}
-                    <td className="px-3 py-3 align-top">
+                    <td className="px-2 py-3 align-top">
                       <InlineOrderStatusSelect
                         orderId={order.id}
                         currentStatus={order.order_status}
@@ -791,7 +824,7 @@ export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { or
                     </td>
 
                     {/* Shipment */}
-                    <td className="px-3 py-3 align-top">
+                    <td className="px-2 py-3 align-top">
                       <div className="space-y-1.5">
                         {order.awb_number ? (
                           <div>
@@ -828,19 +861,9 @@ export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { or
                       </div>
                     </td>
 
-                    {/* Date */}
-                    <td className="whitespace-nowrap px-3 py-3 align-top text-xs text-gray-500">
-                      <div className="font-medium text-gray-700">
-                        {new Date(order.created_at).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}
-                      </div>
-                      <div className="mt-0.5 text-gray-400">
-                        {new Date(order.created_at).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })}
-                      </div>
-                    </td>
-
                     {/* Actions */}
-                    <td className="px-3 py-3 align-top text-right">
-                      <div className="flex items-center justify-end gap-2">
+                    <td className="px-2 py-3 align-top text-right">
+                      <div className="flex flex-col items-end gap-1.5">
                         <button
                           type="button"
                           onClick={() => setSelectedOrder(order)}
@@ -863,7 +886,7 @@ export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { or
 
               {filteredOrders.length === 0 && (
                 <tr>
-                  <td colSpan={9} className="px-6 py-16 text-center">
+                  <td colSpan={8} className="px-6 py-16 text-center">
                     <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-2xl bg-rose-50 text-rose-400 ring-1 ring-rose-100">
                       <PackageSearch className="h-8 w-8" />
                     </div>
@@ -890,6 +913,50 @@ export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { or
             </tbody>
           </table>
         </div>
+
+        {filteredOrders.length > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-gray-200 bg-gray-50 px-4 py-3 text-sm text-gray-600">
+            <p>
+              Showing <span className="font-semibold text-gray-900">{pageStart + 1}–{pageStart + pageOrders.length}</span> of{" "}
+              <span className="font-semibold text-gray-900">{filteredOrders.length}</span>
+            </p>
+            <div className="flex flex-wrap items-center gap-3">
+              <label className="flex items-center gap-2 text-xs">
+                Per page
+                <select
+                  value={pageSize}
+                  onChange={(e) => setPageSize(Number(e.target.value))}
+                  className="cursor-pointer rounded-md border border-gray-300 bg-white px-2 py-1.5 text-xs font-medium text-gray-700 focus:outline-none"
+                >
+                  {PAGE_SIZES.map((size) => (
+                    <option key={size} value={size}>
+                      {size}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <button
+                type="button"
+                onClick={() => goToPage(page - 1)}
+                disabled={page <= 1}
+                className={btnSecondary + " px-3 py-1.5 text-xs disabled:cursor-not-allowed disabled:opacity-50"}
+              >
+                Previous
+              </button>
+              <span className="whitespace-nowrap text-xs font-medium">
+                Page {page} of {totalPages}
+              </span>
+              <button
+                type="button"
+                onClick={() => goToPage(page + 1)}
+                disabled={page >= totalPages}
+                className={btnSecondary + " px-3 py-1.5 text-xs disabled:cursor-not-allowed disabled:opacity-50"}
+              >
+                Next
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
       {selectedOrder && (
