@@ -25,8 +25,7 @@ import {
   Zap,
 } from "lucide-react";
 import { useCartWishlist } from "@/components/providers/CartWishlistProvider";
-import { createClient } from "@/lib/supabase/client";
-import { Coupon, couponDiscount, couponDiscountLabel } from "@/lib/coupon-shared";
+import { Coupon, couponDiscount, lookupCoupon } from "@/lib/coupon-shared";
 import { computeShippingCharge, getSiteSettings, SITE_DEFAULTS, type SiteSettings } from "@/lib/site-settings";
 
 const COUPON_STORAGE_KEY = "devanagari_coupon_v1";
@@ -55,25 +54,9 @@ export default function CartPage() {
   const [appliedCoupon, setAppliedCoupon] = useState<Coupon | null>(null);
   const [couponError, setCouponError] = useState<string | null>(null);
   const [couponSuccess, setCouponSuccess] = useState<string | null>(null);
-  const [availableCoupons, setAvailableCoupons] = useState<Coupon[]>([]);
+  const [isCheckingCoupon, setIsCheckingCoupon] = useState(false);
   const [isClearModalOpen, setIsClearModalOpen] = useState(false);
   const [siteSettings, setSiteSettings] = useState<SiteSettings>(SITE_DEFAULTS);
-
-  // Load active coupons from the database
-  useEffect(() => {
-    let cancelled = false;
-    createClient()
-      .from("coupons")
-      .select("*")
-      .eq("is_active", true)
-      .order("created_at")
-      .then(({ data, error }) => {
-        if (!cancelled && !error && data) setAvailableCoupons(data as Coupon[]);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
 
   // Load shipping & delivery settings
   useEffect(() => {
@@ -94,32 +77,40 @@ export default function CartPage() {
   const totalCombinedSavings = cartSavings + appliedDiscount;
 
   // Handle Apply Coupon
-  const handleApplyCoupon = (couponToApply?: Coupon) => {
+  const handleApplyCoupon = async () => {
+    if (isCheckingCoupon) return;
     setCouponError(null);
     setCouponSuccess(null);
 
-    const code = (couponToApply ? couponToApply.code : couponInput).trim().toUpperCase();
+    const code = couponInput.trim().toUpperCase();
     if (!code) {
       setCouponError("Please enter a coupon code");
       return;
     }
 
-    const found = availableCoupons.find((c) => c.code.toUpperCase() === code);
-    if (!found) {
-      setCouponError("Invalid coupon code");
-      return;
-    }
+    setIsCheckingCoupon(true);
+    try {
+      const found = await lookupCoupon(code);
+      if (!found) {
+        setCouponError("Invalid coupon code");
+        return;
+      }
 
-    if (couponDiscount(found, cartTotal) <= 0) {
-      setCouponError(`Add ₹${Math.ceil((found.min_amount ?? 0) - cartTotal)} more to use this code`);
-      return;
-    }
+      if (couponDiscount(found, cartTotal) <= 0) {
+        setCouponError(`Add ₹${Math.ceil((found.min_amount ?? 0) - cartTotal)} more to use this code`);
+        return;
+      }
 
-    setAppliedCoupon(found);
-    setCouponInput("");
-    localStorage.setItem(COUPON_STORAGE_KEY, found.code);
-    setCouponSuccess(`Code '${found.code}' applied successfully!`);
-    setTimeout(() => setCouponSuccess(null), 3500);
+      setAppliedCoupon(found);
+      setCouponInput("");
+      localStorage.setItem(COUPON_STORAGE_KEY, found.code);
+      setCouponSuccess(`Code '${found.code}' applied successfully!`);
+      setTimeout(() => setCouponSuccess(null), 3500);
+    } catch {
+      setCouponError("Couldn't check this code. Please try again.");
+    } finally {
+      setIsCheckingCoupon(false);
+    }
   };
 
   const handleRemoveCoupon = () => {
@@ -460,31 +451,17 @@ export default function CartPage() {
                         onKeyDown={(e) => {
                           if (e.key === "Enter") handleApplyCoupon();
                         }}
-                        placeholder="e.g. DEVA10"
-                        className="flex-1 px-3 py-2 text-xs font-semibold uppercase tracking-wider border border-gray-200 rounded-lg focus:outline-none focus:border-[#C61821] focus:ring-1 focus:ring-[#C61821]/20"
+                        placeholder="Enter coupon code"
+                        className="flex-1 min-w-0 px-3 py-2 text-xs font-semibold uppercase tracking-wider border border-gray-200 rounded-lg focus:outline-none focus:border-[#C61821] focus:ring-1 focus:ring-[#C61821]/20"
                       />
                       <button
                         type="button"
                         onClick={() => handleApplyCoupon()}
-                        className="px-4 py-2 rounded-lg bg-gray-900 hover:bg-black text-white text-xs font-bold transition-colors cursor-pointer"
+                        disabled={isCheckingCoupon}
+                        className="px-4 py-2 rounded-lg bg-gray-900 hover:bg-black text-white text-xs font-bold transition-colors cursor-pointer disabled:opacity-60"
                       >
-                        Apply
+                        {isCheckingCoupon ? "Checking..." : "Apply"}
                       </button>
-                    </div>
-
-                    {/* Pre-set Coupon Pills */}
-                    <div className="flex items-center gap-1.5 flex-wrap pt-1">
-                      {availableCoupons.map((cp) => (
-                        <button
-                          key={cp.code}
-                          type="button"
-                          onClick={() => handleApplyCoupon(cp)}
-                          className="text-[10px] font-bold px-2 py-1 rounded-md border border-dashed border-red-300 bg-red-50/60 text-[#C61821] hover:bg-red-100 transition-colors cursor-pointer flex items-center gap-1"
-                        >
-                          <span>{cp.code}</span>
-                          <span className="text-gray-500 font-normal">({couponDiscountLabel(cp)})</span>
-                        </button>
-                      ))}
                     </div>
                   </div>
                 ) : (

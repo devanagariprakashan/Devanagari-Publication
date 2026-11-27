@@ -19,11 +19,17 @@ export function couponDiscountLabel(coupon: {
     : `${coupon.discount_value}%`;
 }
 
-export function couponHeadline(coupon: Coupon): string {
-  return (
-    coupon.title?.trim() ||
-    `Save ${couponDiscountLabel(coupon)} on select titles`
-  );
+// Browser side: asks the server about one code. Returns null when the code isn't valid and
+// throws when the check itself failed.
+export async function lookupCoupon(code: string): Promise<Coupon | null> {
+  const response = await fetch("/api/coupons/validate", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ code }),
+  });
+  if (!response.ok) throw new Error("Coupon check failed");
+  const data = (await response.json()) as { coupon: Coupon | null };
+  return data.coupon;
 }
 
 export function couponDiscount(

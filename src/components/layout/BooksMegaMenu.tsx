@@ -12,11 +12,7 @@ import {
   IndianRupee,
   ShoppingBag,
   Crown,
-  ArrowRight,
-  Percent,
 } from "lucide-react";
-import { useFeaturedCoupon } from "@/components/providers/FeaturedCouponProvider";
-import { couponHeadline } from "@/lib/coupon-shared";
 
 interface BooksMegaMenuProps {
   isOpen: boolean;
@@ -124,10 +120,6 @@ export default function BooksMegaMenu({
   hasBestseller = false,
   hasNewRelease = false,
 }: BooksMegaMenuProps) {
-  const coupon = useFeaturedCoupon();
-  const offerTitle = coupon ? couponHeadline(coupon) : "";
-  const offerCode = coupon?.code ?? "";
-
   if (!isOpen) return null;
 
   const handleLinkClick = (href: string) => {
@@ -148,7 +140,7 @@ export default function BooksMegaMenu({
           {/* ======================================================== */}
           {/* COL 1: POPULAR */}
           {/* ======================================================== */}
-          <div className={coupon ? "col-span-3" : "col-span-4"}>
+          <div className="col-span-4">
             <div className="flex items-center gap-2 mb-3">
               <span className="text-[11px] font-bold tracking-wider uppercase text-[#C61821]">
                 POPULAR
@@ -201,7 +193,7 @@ export default function BooksMegaMenu({
           {/* ======================================================== */}
           {/* COL 2: LANGUAGE */}
           {/* ======================================================== */}
-          <div className={coupon ? "col-span-3" : "col-span-4"}>
+          <div className="col-span-4">
             <div className="flex items-center gap-2 mb-3">
               <span className="text-[11px] font-bold tracking-wider uppercase text-[#C61821]">
                 LANGUAGE
@@ -237,7 +229,7 @@ export default function BooksMegaMenu({
           {/* ======================================================== */}
           {/* COL 3: BY PRICE */}
           {/* ======================================================== */}
-          <div className={coupon ? "col-span-3" : "col-span-4"}>
+          <div className="col-span-4">
             <div className="flex items-center gap-2 mb-3">
               <span className="text-[11px] font-bold tracking-wider uppercase text-[#C61821]">
                 BY PRICE
@@ -285,51 +277,6 @@ export default function BooksMegaMenu({
               })}
             </div>
           </div>
-
-          {/* ======================================================== */}
-          {/* COL 4: FEATURED PROMO CARD - only shown while a coupon is marked "Featured" in Admin → Coupons */}
-          {/* ======================================================== */}
-          {coupon && (
-            <div className="col-span-3">
-              <div className="relative overflow-hidden rounded-xl bg-gradient-to-br from-rose-50/90 via-red-50/50 to-orange-50/40 border border-red-100/80 p-4 flex flex-col justify-between h-full min-h-[170px] shadow-2xs">
-                {/* Background watermark badge */}
-                <div className="absolute -right-3 -bottom-3 opacity-10 text-[#C61821] pointer-events-none">
-                  <Percent className="w-24 h-24 stroke-[1.5]" />
-                </div>
-
-                <div className="relative z-10">
-                  <div className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-[#C61821] mb-1.5">
-                    <span className="w-1.5 h-1.5 rounded-full bg-[#C61821] animate-pulse" />
-                    Featured Offer
-                  </div>
-
-                  <h4 className="text-[15px] font-bold text-gray-900 leading-snug tracking-tight font-serif">
-                    {offerTitle}
-                  </h4>
-                  <p className="text-[11px] text-gray-500 mt-1 leading-relaxed">
-                    Use code <span
-    onClick={() => navigator.clipboard.writeText(offerCode)}
-    className="font-bold text-gray-800 bg-white/80 px-1 py-0.5 rounded border border-red-100 cursor-pointer hover:bg-gray-50"
-    title="Click to copy"
-  >
-    {offerCode}
-  </span> at checkout.
-                  </p>
-                </div>
-
-                <div className="relative z-10 mt-3 pt-2">
-                  <Link
-                    href="/shop"
-                    onClick={() => handleLinkClick("/shop")}
-                    className="inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 bg-[#C61821] hover:bg-[#A81119] text-white text-xs font-bold rounded-full shadow-xs hover:shadow-sm transition-all group cursor-pointer"
-                  >
-                    <span>Shop now</span>
-                    <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
-                  </Link>
-                </div>
-              </div>
-            </div>
-          )}
         </div>
       </div>
     </div>

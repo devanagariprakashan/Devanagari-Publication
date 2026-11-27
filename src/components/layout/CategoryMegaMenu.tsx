@@ -1,19 +1,14 @@
 "use client";
 
-import React, { useState } from "react";
+import React from "react";
 import Link from "next/link";
 import {
-  Percent,
   ArrowRight,
-  Check,
-  Copy,
   X,
   Phone,
   CheckCircle2,
   Grid,
 } from "lucide-react";
-import { useFeaturedCoupon } from "@/components/providers/FeaturedCouponProvider";
-import { couponHeadline } from "@/lib/coupon-shared";
 import { DEFAULT_NAV_COLOR, DEFAULT_NAV_ICON, NAV_COLORS, NAV_GROUPS, NAV_ICONS } from "@/data/categoryNav";
 
 export interface NavCategory {
@@ -50,11 +45,6 @@ export default function CategoryMegaMenu({
   freeShippingThreshold,
   onSelectSubCategory,
 }: CategoryMegaMenuProps) {
-  const [copied, setCopied] = useState(false);
-  const coupon = useFeaturedCoupon();
-  const offerTitle = coupon ? couponHeadline(coupon) : "";
-  const offerCode = coupon?.code ?? "";
-
   if (!isOpen) return null;
 
   const handleLinkClick = (href: string) => {
@@ -62,13 +52,6 @@ export default function CategoryMegaMenu({
       onSelectSubCategory(href);
     }
     onClose();
-  };
-
-  const handleCopyCode = (code: string, e: React.MouseEvent) => {
-    e.stopPropagation();
-    navigator.clipboard.writeText(code);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
   };
 
   return (
@@ -117,12 +100,12 @@ export default function CategoryMegaMenu({
             </div>
           </div>
 
-          {/* 4-COLUMN GRID: EXAMS | ACADEMIC | LEISURE (live from Admin → Categories) | FEATURED (live from Admin → Coupons) */}
+          {/* 3-COLUMN GRID: EXAMS | ACADEMIC | LEISURE (live from Admin → Categories) */}
           <div className="grid grid-cols-12 gap-5 lg:gap-6 items-start">
             {NAV_GROUPS.map((group) => {
               const items = categories.filter((category) => category.nav_group === group.id);
               return (
-                <div key={group.id} className={coupon ? "col-span-3" : "col-span-4"}>
+                <div key={group.id} className="col-span-4">
                   <div className="flex items-center gap-2 mb-3">
                     <span className="text-[11px] font-bold tracking-wider uppercase text-[#C61821]">
                       {group.label}
@@ -174,64 +157,6 @@ export default function CategoryMegaMenu({
                 </div>
               );
             })}
-
-            {/* FEATURED PROMO CARD - only shown while a coupon is marked "Featured" in Admin → Coupons */}
-            {coupon && (
-              <div className="col-span-3">
-                <div className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-rose-50/95 via-red-50/60 to-orange-50/40 border border-red-100/90 p-4 flex flex-col justify-between h-full min-h-[200px] shadow-2xs">
-                  {/* Background watermark badge */}
-                  <div className="absolute -right-3 -bottom-3 opacity-10 text-[#C61821] pointer-events-none">
-                    <Percent className="w-24 h-24 stroke-[1.5]" />
-                  </div>
-
-                  <div className="relative z-10">
-                    <div className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-[#C61821] mb-2">
-                      <span className="w-1.5 h-1.5 rounded-full bg-[#C61821] animate-pulse" />
-                      FEATURED
-                    </div>
-
-                    <h4 className="text-[15px] font-bold text-gray-900 leading-snug tracking-tight font-serif">
-                      {offerTitle}
-                    </h4>
-
-                    <div className="text-[11px] text-gray-500 mt-1.5 leading-relaxed flex items-center gap-1.5 flex-wrap">
-                      <span>Use code</span>
-                      <button
-                        type="button"
-                        onClick={(e) => handleCopyCode(offerCode, e)}
-                        className="inline-flex items-center gap-1 font-bold text-gray-800 bg-white/90 px-2 py-0.5 rounded-md border border-red-200 hover:border-[#C61821] hover:bg-white shadow-2xs transition-all cursor-pointer"
-                        title="Click to copy coupon code"
-                      >
-                        <span>{offerCode}</span>
-                        {copied ? (
-                          <Check className="w-3 h-3 text-emerald-600" />
-                        ) : (
-                          <Copy className="w-3 h-3 text-gray-400 group-hover:text-gray-700" />
-                        )}
-                      </button>
-                      <span>at checkout.</span>
-                    </div>
-
-                    {copied && (
-                      <span className="text-[10px] text-emerald-600 font-bold mt-1 inline-block animate-in fade-in">
-                        ✓ Coupon code copied to clipboard!
-                      </span>
-                    )}
-                  </div>
-
-                  <div className="relative z-10 mt-4 pt-2">
-                    <Link
-                      href="/shop"
-                      onClick={() => handleLinkClick("/shop")}
-                      className="inline-flex items-center justify-center gap-1.5 px-4 py-2 bg-[#C61821] hover:bg-[#A81119] text-white text-xs font-bold rounded-full shadow-xs hover:shadow-sm transition-all group cursor-pointer active:scale-95"
-                    >
-                      <span>Shop now</span>
-                      <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-0.5 transition-transform" />
-                    </Link>
-                  </div>
-                </div>
-              </div>
-            )}
           </div>
 
           {/* SLIM FOOTER STRIP */}

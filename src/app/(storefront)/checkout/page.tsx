@@ -31,7 +31,7 @@ import {
 } from "lucide-react";
 import { useCartWishlist, CartItem } from "@/components/providers/CartWishlistProvider";
 import { createClient } from "@/lib/supabase/client";
-import { Coupon, couponDiscount, couponDiscountLabel } from "@/lib/coupon-shared";
+import { Coupon, couponDiscount, lookupCoupon } from "@/lib/coupon-shared";
 import { PREORDER_MIX_MESSAGE, summarizePreorder, type PreorderBook } from "@/lib/preorder";
 import { checkCodEligibility, computeShippingCharge, formatShipDate, getSiteSettings, SITE_DEFAULTS, type SiteSettings } from "@/lib/site-settings";
 
@@ -165,10 +165,10 @@ export default function CheckoutPage() {
 
   // Coupon state
   const [couponInput, setCouponInput] = useState("");
-  const [appliedCoupon, setAppliedCoupon] = useState<Coupon | null>(null);
+  const [savedCoupon, setSavedCoupon] = useState<Coupon | null>(null);
   const [couponError, setCouponError] = useState<string | null>(null);
   const [couponSuccess, setCouponSuccess] = useState<string | null>(null);
-  const [availableCoupons, setAvailableCoupons] = useState<Coupon[]>([]);
+  const [isCheckingCoupon, setIsCheckingCoupon] = useState(false);
 
   // Order Placement Modal & Loading
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -243,8 +243,9 @@ export default function CheckoutPage() {
   const deliveryCharge =
     activeItems.length === 0 ? 0 : computeShippingCharge(siteSettings, effectiveShippingMethod, subtotalCurrent);
 
-  // Coupon discount
-  const appliedDiscount = couponDiscount(appliedCoupon, subtotalCurrent);
+  // Coupon discount (a saved coupon only counts while the cart meets its minimum)
+  const appliedDiscount = couponDiscount(savedCoupon, subtotalCurrent);
+  const appliedCoupon = appliedDiscount > 0 ? savedCoupon : null;
 
   // COD handling fee (only applies when Cash on Delivery is the selected payment method)
   // Pre-order is per book: look up each cart book's flag (the server re-checks everything on submit).
@@ -298,32 +299,22 @@ export default function CheckoutPage() {
   // Total savings shown in design: (subtotalOriginalMRP - finalTotal)
   const totalSavings = Math.max(0, subtotalOriginalMRP - finalTotal);
 
-  // Load active coupons from the database
+  // Re-check a coupon carried over from the cart page
   useEffect(() => {
+    const stored = localStorage.getItem(COUPON_STORAGE_KEY);
+    if (!stored) return;
     let cancelled = false;
-    createClient()
-      .from("coupons")
-      .select("*")
-      .eq("is_active", true)
-      .order("created_at")
-      .then(({ data, error }) => {
-        if (!cancelled && !error && data) setAvailableCoupons(data as Coupon[]);
+    lookupCoupon(stored)
+      .then((found) => {
+        if (!cancelled && found) setSavedCoupon((current) => current ?? found);
+      })
+      .catch(() => {
+        // The customer can still type the code again.
       });
     return () => {
       cancelled = true;
     };
   }, []);
-
-  // Auto-apply a coupon carried over from the cart page
-  useEffect(() => {
-    if (availableCoupons.length === 0) return;
-    const stored = localStorage.getItem(COUPON_STORAGE_KEY);
-    if (!stored) return;
-    const found = availableCoupons.find((c) => c.code.toUpperCase() === stored.toUpperCase());
-    if (!found || couponDiscount(found, subtotalCurrent) <= 0) return;
-    const timer = window.setTimeout(() => setAppliedCoupon(found), 0);
-    return () => window.clearTimeout(timer);
-  }, [availableCoupons, subtotalCurrent]);
 
   // Handle Pincode Verify — real lookup against India Post's public pincode API,
   // not a hardcoded list of 4 city prefixes that "verified" any 6-digit number.
@@ -360,36 +351,44 @@ export default function CheckoutPage() {
   };
 
   // Handle Apply Coupon
-  const handleApplyCoupon = (couponToApply?: Coupon) => {
+  const handleApplyCoupon = async () => {
+    if (isCheckingCoupon) return;
     setCouponError(null);
     setCouponSuccess(null);
 
-    const code = (couponToApply ? couponToApply.code : couponInput).trim().toUpperCase();
+    const code = couponInput.trim().toUpperCase();
     if (!code) {
       setCouponError("Please enter a coupon code");
       return;
     }
 
-    const found = availableCoupons.find((c) => c.code.toUpperCase() === code);
-    if (!found) {
-      setCouponError("Invalid coupon code");
-      return;
-    }
+    setIsCheckingCoupon(true);
+    try {
+      const found = await lookupCoupon(code);
+      if (!found) {
+        setCouponError("Invalid coupon code");
+        return;
+      }
 
-    if (couponDiscount(found, subtotalCurrent) <= 0) {
-      setCouponError(`Add ₹${Math.ceil((found.min_amount ?? 0) - subtotalCurrent)} more to use this code`);
-      return;
-    }
+      if (couponDiscount(found, subtotalCurrent) <= 0) {
+        setCouponError(`Add ₹${Math.ceil((found.min_amount ?? 0) - subtotalCurrent)} more to use this code`);
+        return;
+      }
 
-    setAppliedCoupon(found);
-    setCouponInput("");
-    localStorage.setItem(COUPON_STORAGE_KEY, found.code);
-    setCouponSuccess(`Code '${found.code}' applied successfully!`);
-    setTimeout(() => setCouponSuccess(null), 3500);
+      setSavedCoupon(found);
+      setCouponInput("");
+      localStorage.setItem(COUPON_STORAGE_KEY, found.code);
+      setCouponSuccess(`Code '${found.code}' applied successfully!`);
+      setTimeout(() => setCouponSuccess(null), 3500);
+    } catch {
+      setCouponError("Couldn't check this code. Please try again.");
+    } finally {
+      setIsCheckingCoupon(false);
+    }
   };
 
   const handleRemoveCoupon = () => {
-    setAppliedCoupon(null);
+    setSavedCoupon(null);
     setCouponError(null);
     setCouponSuccess(null);
     localStorage.removeItem(COUPON_STORAGE_KEY);
@@ -1120,30 +1119,16 @@ export default function CheckoutPage() {
                         if (e.key === "Enter") handleApplyCoupon();
                       }}
                       placeholder="Enter coupon code"
-                      className="flex-1 px-3.5 py-2.5 rounded-lg border border-gray-250 focus:outline-none focus:border-[#C61821] focus:ring-1 focus:ring-[#C61821] text-xs sm:text-sm uppercase tracking-wider font-semibold"
+                      className="flex-1 min-w-0 px-3.5 py-2.5 rounded-lg border border-gray-250 focus:outline-none focus:border-[#C61821] focus:ring-1 focus:ring-[#C61821] text-xs sm:text-sm uppercase tracking-wider font-semibold"
                     />
                     <button
                       type="button"
                       onClick={() => handleApplyCoupon()}
-                      className="px-6 py-2.5 rounded-lg border border-[#C61821] text-[#C61821] font-bold text-xs sm:text-sm hover:bg-red-50 transition-colors cursor-pointer shrink-0"
+                      disabled={isCheckingCoupon}
+                      className="px-6 py-2.5 rounded-lg border border-[#C61821] text-[#C61821] font-bold text-xs sm:text-sm hover:bg-red-50 transition-colors cursor-pointer shrink-0 disabled:opacity-60"
                     >
-                      Apply
+                      {isCheckingCoupon ? "Checking..." : "Apply"}
                     </button>
-                  </div>
-
-                  {/* Clickable Quick Coupon Tags */}
-                  <div className="flex items-center gap-2 flex-wrap pt-1">
-                    {availableCoupons.map((c) => (
-                      <button
-                        key={c.code}
-                        type="button"
-                        onClick={() => handleApplyCoupon(c)}
-                        className="text-[11px] font-bold px-2.5 py-1 rounded-md border border-dashed border-red-300 bg-red-50/60 text-[#C61821] hover:bg-red-100 transition-colors cursor-pointer flex items-center gap-1.5"
-                      >
-                        <span>{c.code}</span>
-                        <span className="text-gray-500 font-normal">({couponDiscountLabel(c)})</span>
-                      </button>
-                    ))}
                   </div>
                 </div>
               ) : (

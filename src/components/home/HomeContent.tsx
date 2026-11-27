@@ -20,7 +20,6 @@ import WhatsNewSection from "@/components/home/WhatsNewSection";
 import type { WhatsNewSlideRow, WhatsNewUpdateRow } from "@/components/admin/WhatsNewForms";
 import TestimonialsSection from "@/components/home/TestimonialsSection";
 import HeroBook3D, { BookData } from "@/components/home/HeroBook3D";
-import FeaturedOfferPopup from "@/components/home/FeaturedOfferPopup";
 import { useCartWishlist } from "@/components/providers/CartWishlistProvider";
 import { SITE_DEFAULTS, heroStatsFromSettings, type HeroStat } from "@/lib/site-settings";
 
@@ -234,9 +233,6 @@ export default function HomeContent({
 
       {/* 8. TESTIMONIALS (legacy) */}
       <TestimonialsSection />
-
-      {/* 9. FEATURED OFFER PROMO POPUP */}
-      <FeaturedOfferPopup />
     </>
   );
 }

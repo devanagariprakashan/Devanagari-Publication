@@ -30,7 +30,7 @@ export function CouponForm({
           required
           defaultValue={coupon?.code ?? ""}
           className={inputCls + " uppercase"}
-          placeholder="UPSC25"
+          placeholder="STUDENT-CODE"
         />
       </div>
       <div>
@@ -80,15 +80,6 @@ export function CouponForm({
             className="h-4 w-4 rounded border-gray-300"
           />
           Active
-        </label>
-        <label className="flex items-center gap-2 text-sm font-medium text-gray-700">
-          <input
-            type="checkbox"
-            name="is_featured"
-            defaultChecked={coupon?.is_featured ?? false}
-            className="h-4 w-4 rounded border-gray-300"
-          />
-          Featured
         </label>
       </div>
       <div className="md:col-span-2">

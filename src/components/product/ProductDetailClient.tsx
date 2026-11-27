@@ -37,8 +37,6 @@ import {
 import { ALL_BOOKS, BookItem } from "@/data/booksData";
 import { fetchCatalogBooks } from "@/lib/catalog";
 import { useCartWishlist } from "@/components/providers/CartWishlistProvider";
-import { useFeaturedCoupon } from "@/components/providers/FeaturedCouponProvider";
-import { couponDiscountLabel } from "@/lib/coupon-shared";
 import { SITE_DEFAULTS, formatShipDate, getSiteSettings } from "@/lib/site-settings";
 import SampleReaderModal from "@/components/product/SampleReaderModal";
 import BookReviews from "@/components/product/BookReviews";
@@ -56,7 +54,6 @@ export default function ProductDetailClient({ id }: ProductDetailClientProps) {
     isInCart,
     setIsCartDrawerOpen,
   } = useCartWishlist();
-  const coupon = useFeaturedCoupon();
   const [siteSettings, setSiteSettings] = useState(SITE_DEFAULTS);
 
   useEffect(() => {
@@ -846,7 +843,7 @@ export default function ProductDetailClient({ id }: ProductDetailClientProps) {
                 </div>
               </div>
 
-              {/* 2 Trust & Coupon Cards */}
+              {/* Trust Cards */}
               <div className="lg:col-span-5 space-y-3 pt-2 ">
                 {/* Free Delivery */}
                 {siteSettings.free_shipping_enabled && (
@@ -860,24 +857,6 @@ export default function ProductDetailClient({ id }: ProductDetailClientProps) {
                       </div>
                       <div className="text-xs text-stone-500">
                         On orders above ₹{siteSettings.free_shipping_threshold}
-                      </div>
-                    </div>
-                  </div>
-                )}
-
-                {/* Promo Coupon — only the real active/featured coupon from Admin -> Coupons */}
-                {coupon && (
-                  <div className="flex items-center gap-3.5 p-2 rounded-[5px] bg-[#FFF5F5] border border-[#FFE0E0]">
-                    <div className="w-10 h-10 rounded-xl bg-red-100 text-[#C61821] flex items-center justify-center shrink-0">
-                      <Tag size={20} />
-                    </div>
-                    <div>
-                      <div className="font-bold text-stone-900 text-sm">
-                        Use code{" "}
-                        <span className="text-[#C61821] font-black">{coupon.code}</span>
-                      </div>
-                      <div className="text-xs text-stone-500">
-                        Get extra {couponDiscountLabel(coupon)} off
                       </div>
                     </div>
                   </div>

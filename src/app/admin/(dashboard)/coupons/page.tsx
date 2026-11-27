@@ -6,7 +6,7 @@ import { DeleteButton } from "@/components/admin/DeleteButton";
 import { StatusSelect } from "@/components/admin/StatusSelect";
 import { card, tableTd, tableTh } from "@/components/admin/ui";
 import { EmptyRow, PageHeader, Pill, SectionCardHeader, StatCards } from "@/components/admin/PageHeader";
-import { BadgeCheck, Star, Ticket } from "lucide-react";
+import { BadgeCheck, Ticket } from "lucide-react";
 import { couponDiscountLabel, type Coupon } from "@/lib/coupon-shared";
 
 const STATUSES = [
@@ -27,7 +27,7 @@ export default async function CouponsPage() {
     <div className="space-y-6">
       <PageHeader
         title="Coupons"
-        description="Discount codes customers can apply at checkout. The featured coupon is shown on the homepage and in the Books menu."
+        description="Private discount codes. They are never listed on the website, so share them with students directly."
       />
 
       <StatCards
@@ -36,7 +36,6 @@ export default async function CouponsPage() {
           { label: "Total Coupons", value: rows.length, icon: Ticket, tone: "rose", sub: "All codes" },
           { label: "Active", value: rows.filter((c) => c.is_active).length, icon: BadgeCheck, tone: "emerald", sub: "Usable at checkout" },
           { label: "Inactive", value: rows.filter((c) => !c.is_active).length, icon: Ticket, tone: "amber", sub: "Switched off" },
-          { label: "Featured", value: rows.filter((c) => c.is_featured).length, icon: Star, tone: "violet", sub: "Shown on homepage" },
         ]}
       />
 
@@ -55,7 +54,6 @@ export default async function CouponsPage() {
                 <th className={tableTh}>Discount</th>
                 <th className={tableTh}>Min Amount</th>
                 <th className={tableTh}>Active</th>
-                <th className={tableTh}>Featured</th>
                 <th className={tableTh}>Actions</th>
               </tr>
             </thead>
@@ -81,9 +79,6 @@ export default async function CouponsPage() {
                     />
                   </td>
                   <td className={tableTd}>
-                    {c.is_featured ? <Pill tone="amber">Featured</Pill> : <span className="text-gray-300">—</span>}
-                  </td>
-                  <td className={tableTd}>
                     <div className="flex items-center gap-2">
                       <EditCouponButton action={updateCoupon} coupon={c} />
                       <DeleteButton
@@ -97,7 +92,7 @@ export default async function CouponsPage() {
                 </tr>
               ))}
               {rows.length === 0 && (
-                <EmptyRow colSpan={7} icon={Ticket} title="No coupons yet" hint="Create a coupon above to offer customers a discount at checkout." />
+                <EmptyRow colSpan={6} icon={Ticket} title="No coupons yet" hint="Create a coupon above to offer customers a discount at checkout." />
               )}
             </tbody>
           </table>

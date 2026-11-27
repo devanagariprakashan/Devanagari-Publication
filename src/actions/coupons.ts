@@ -11,8 +11,7 @@ function parseCoupon(formData: FormData) {
   const discount_value = Number(formData.get('discount_value') || 0)
   const min_amount = Number(formData.get('min_amount') || 0)
   const is_active = formData.get('is_active') === 'on'
-  const is_featured = formData.get('is_featured') === 'on'
-  return { code, title, discount_type, discount_value, min_amount, is_active, is_featured }
+  return { code, title, discount_type, discount_value, min_amount, is_active }
 }
 
 export async function createCoupon(_prevState: ActionResult, formData: FormData): Promise<ActionResult> {
@@ -23,11 +22,6 @@ export async function createCoupon(_prevState: ActionResult, formData: FormData)
   if (!Number.isFinite(fields.min_amount) || fields.min_amount < 0) return { error: 'Minimum amount must be 0 or more' }
 
   const id = crypto.randomUUID()
-  if (fields.is_featured) {
-    const { error } = await supabase.from('coupons').update({ is_featured: false }).neq('id', id)
-    if (error) return { error: error.message }
-  }
-
   const { error } = await supabase.from('coupons').insert({ id, ...fields })
   if (error) return { error: error.message }
   revalidatePath('/admin/coupons')
@@ -43,11 +37,6 @@ export async function updateCoupon(_prevState: ActionResult, formData: FormData)
   if (!fields.code) return { error: 'Code is required' }
   if (!Number.isFinite(fields.discount_value) || fields.discount_value < 0) return { error: 'Discount value must be 0 or more' }
   if (!Number.isFinite(fields.min_amount) || fields.min_amount < 0) return { error: 'Minimum amount must be 0 or more' }
-
-  if (fields.is_featured) {
-    const { error } = await supabase.from('coupons').update({ is_featured: false }).neq('id', id)
-    if (error) return { error: error.message }
-  }
 
   const { error } = await supabase.from('coupons').update(fields).eq('id', id)
   if (error) return { error: error.message }
