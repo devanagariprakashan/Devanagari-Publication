@@ -84,7 +84,7 @@ export const ALL_BOOKS: BookItem[] = [
     ],
     isBestseller: true,
     isFeatured: true,
-    publication: "Dnyanagari Prakashan",
+    publication: "Devanagari Prakashan",
     binding: "Paperback",
   },
 {
@@ -112,7 +112,7 @@ export const ALL_BOOKS: BookItem[] = [
     inStock: true,
     pages: 456,
     binding: "Paperback",
-    publication: "Dnyanagari Prakashan",
+    publication: "Devanagari Prakashan",
     isbn: "978-93-12345-678-9",
     shortSummary:
       "'निबंध संहिता' MPPSC प्रारंभिक एवं मुख्य परीक्षा के लिए निबंध लेखन की सर्वोत्तम पुस्तक। 250+ निबंध, समसामयिक विषय और अद्यतन आँकड़ों के साथ।",
@@ -714,7 +714,7 @@ export const ALL_BOOKS: BookItem[] = [
     ],
     isBestseller: true,
     isFeatured: true,
-    publication: "Dnyanagari Prakashan",
+    publication: "Devanagari Prakashan",
     binding: "Paperback",
   },
 {
@@ -742,7 +742,7 @@ export const ALL_BOOKS: BookItem[] = [
     inStock: true,
     pages: 456,
     binding: "Paperback",
-    publication: "Dnyanagari Prakashan",
+    publication: "Devanagari Prakashan",
     isbn: "978-93-12345-678-9",
     shortSummary:
       "'निबंध संहिता' MPPSC प्रारंभिक एवं मुख्य परीक्षा के लिए निबंध लेखन की सर्वोत्तम पुस्तक। 250+ निबंध, समसामयिक विषय और अद्यतन आँकड़ों के साथ।",

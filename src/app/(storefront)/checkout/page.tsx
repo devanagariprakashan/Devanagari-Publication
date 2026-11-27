@@ -1235,7 +1235,7 @@ export default function CheckoutPage() {
                               {item.title}
                             </h4>
                             <p className="text-[11px] text-gray-500 truncate leading-relaxed mt-0.5">
-                              by {item.author || "Dnyanagari Prakashan"}
+                              by {item.author || "Devanagari Prakashan"}
                             </p>
                             {item.quantity > 1 && (
                               <span className="text-[10px] text-gray-400 font-semibold">

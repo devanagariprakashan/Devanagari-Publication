@@ -13,12 +13,12 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 
   if (!book) {
     return {
-      title: "Book Details - Dnyanagari Books",
+      title: "Book Details - Devanagari Books",
     };
   }
 
   return {
-    title: `${book.title} by ${book.author} - Dnyanagari Books`,
+    title: `${book.title} by ${book.author} - Devanagari Books`,
     description: book.shortSummary || book.description,
   };
 }
