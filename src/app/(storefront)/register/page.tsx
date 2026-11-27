@@ -116,6 +116,11 @@ export default function RegisterPage() {
           setErrorMessage(sent.error);
           return;
         }
+        // No code can be sent right now, so the account is created straight away.
+        if (sent.skipOtp) {
+          await createAccount("");
+          return;
+        }
         setCode("");
         setResendIn(45);
         setStep("verify");
@@ -133,15 +138,19 @@ export default function RegisterPage() {
       return;
     }
 
+    await createAccount(code);
+  };
+
+  // The server creates the account and signs the customer in.
+  const createAccount = async (otp: string) => {
     setIsLoading(true);
     try {
-      // Step 2: the code proves the email is theirs; the server then creates the account and signs the customer in.
       const result = await customerRegister({
         fullName: formData.fullName,
         email: formData.email,
         phone: formData.phone,
         password: formData.password,
-        code,
+        code: otp,
       });
       if ("error" in result) {
         setErrorMessage(result.error);

@@ -49,6 +49,17 @@ export async function releasePreorder(orderId: string): Promise<ActionResult> {
   return { success: true }
 }
 
+const lastTenDigits = (phone: string | null | undefined) => (phone ?? '').replace(/\D/g, '').slice(-10)
+
+// Accounts created without an emailed code haven't proved they own the address, so an order must also
+// match the account's phone number before it is shown to them.
+async function phoneMatcher(user: { id: string; app_metadata?: Record<string, unknown> }) {
+  if (!user.app_metadata?.email_unverified) return () => true
+  const { data } = await createAdminClient().from('profiles').select('phone').eq('id', user.id).maybeSingle()
+  const phone = lastTenDigits(data?.phone)
+  return (order: { customer_phone?: string | null }) => phone.length === 10 && lastTenDigits(order.customer_phone) === phone
+}
+
 // Orders aren't publicly readable, so this runs with the service role — but only ever for the email of the
 // signed-in session, never for an email supplied by the browser.
 export async function getAccountOrders() {
@@ -65,7 +76,7 @@ export async function getAccountOrders() {
     .eq('customer_email', cleanEmail)
     .order('created_at', { ascending: false })
   if (error) return []
-  return data ?? []
+  return (data ?? []).filter(await phoneMatcher(auth.user!))
 }
 
 export async function getInvoiceOrder(orderId: string) {
@@ -82,7 +93,7 @@ export async function getInvoiceOrder(orderId: string) {
     .maybeSingle()
   if (!data) return null
   // Customers may only open their own invoices; admins can open any.
-  if ((data.customer_email ?? '').toLowerCase() === sessionEmail) return data
+  if ((data.customer_email ?? '').toLowerCase() === sessionEmail && (await phoneMatcher(auth.user!))(data)) return data
   const { data: profile } = await admin.from('profiles').select('role').eq('id', auth.user!.id).maybeSingle()
   return profile?.role === 'admin' ? data : null
 }

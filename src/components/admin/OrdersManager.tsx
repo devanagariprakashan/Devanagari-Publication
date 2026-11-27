@@ -127,6 +127,13 @@ const STATUS_CONFIG: Record<
     dot: "bg-rose-500",
     border: "border-rose-200",
   },
+  payment_failed: {
+    label: "Payment Failed",
+    bg: "bg-red-50",
+    text: "text-red-700",
+    dot: "bg-red-500",
+    border: "border-red-200",
+  },
 };
 
 function needsPriorityDispatch(order: Order): boolean {
@@ -144,6 +151,7 @@ const STATUS_OPTIONS = [
   { value: "shipped", label: "Shipped" },
   { value: "delivered", label: "Delivered" },
   { value: "cancelled", label: "Cancelled" },
+  { value: "payment_failed", label: "Payment Failed" },
 ];
 
 const PAGE_SIZES = [25, 50, 100];
@@ -162,7 +170,8 @@ const PAYMENT_LABELS: Record<string, string> = {
   all: "All Payments",
   paid: "Paid Only",
   cod: "COD Orders",
-  pending: "Unpaid / Pending",
+  pending: "Unpaid (Pending)",
+  failed: "Failed / Cancelled",
 };
 
 function inDateRange(createdAt: string, filter: DateFilter): boolean {
@@ -256,6 +265,7 @@ export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { or
       shipped: 0,
       delivered: 0,
       cancelled: 0,
+      payment_failed: 0,
     };
     orders.forEach((o) => {
       if (counts[o.order_status] !== undefined) {
@@ -281,7 +291,7 @@ export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { or
           return false;
         }
 
-        if (paymentFilter === "paid" && order.payment_status?.toLowerCase() !== "paid") {
+        if (paymentFilter === "paid" && paymentBucket(order) !== "paid") {
           return false;
         }
         if (
@@ -291,7 +301,10 @@ export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { or
         ) {
           return false;
         }
-        if (paymentFilter === "pending" && order.payment_status?.toLowerCase() === "paid") {
+        if (paymentFilter === "pending" && paymentBucket(order) !== "pending") {
+          return false;
+        }
+        if (paymentFilter === "failed" && paymentBucket(order) !== null) {
           return false;
         }
 
@@ -621,6 +634,7 @@ export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { or
             { id: "shipped", label: "Shipped" },
             { id: "delivered", label: "Delivered" },
             { id: "cancelled", label: "Cancelled" },
+            { id: "payment_failed", label: "Payment Failed" },
           ].map((tab) => {
             const isCur = selectedStatusTab === tab.id;
             const count = tabCounts[tab.id] ?? 0;
@@ -699,7 +713,8 @@ export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { or
                 <option value="all">All Payments</option>
                 <option value="paid">Paid Only</option>
                 <option value="cod">COD Orders</option>
-                <option value="pending">Unpaid / Pending</option>
+                <option value="pending">Unpaid (Pending)</option>
+                <option value="failed">Failed / Cancelled</option>
               </select>
             </div>
 

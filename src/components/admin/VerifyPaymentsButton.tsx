@@ -90,6 +90,7 @@ export function VerifyPaymentsButton() {
                 <p className="text-sm text-gray-500">
                   {report.checked} of {Math.max(report.total, report.checked)} unpaid orders checked
                 </p>
+                <p className="text-xs text-gray-400">Includes failed orders. Skips orders placed in the last 2 minutes.</p>
               </div>
             </div>
 

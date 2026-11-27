@@ -1,7 +1,7 @@
 'use server'
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
-import { sendEmail } from '@/lib/brevo'
+import { hasEmailCredits, sendEmail } from '@/lib/brevo'
 import { otpEmail } from '@/lib/emails'
 import { checkOtp, discardOtp, issueOtp } from '@/lib/otp'
 
@@ -33,11 +33,15 @@ async function validateRegistration(input: RegisterInput): Promise<{ error: stri
   return null
 }
 
-/** Step 1 of signup: checks the details and emails a 6-digit code. Nothing is created yet. */
-export async function requestSignupOtp(input: RegisterInput): Promise<{ error: string } | { success: true }> {
+/**
+ * Step 1 of signup: checks the details and emails a 6-digit code. Nothing is created yet.
+ * While no email credits are left a code cannot be sent, so `skipOtp` tells the page to register without one.
+ */
+export async function requestSignupOtp(input: RegisterInput): Promise<{ error: string } | { success: true; skipOtp?: boolean }> {
   const problem = await validateRegistration(input)
   if (problem) return problem
   const email = input.email.trim().toLowerCase()
+  if (!(await hasEmailCredits())) return { success: true, skipOtp: true }
 
   const issued = await issueOtp(email, 'signup')
   if ('error' in issued) return issued
@@ -51,7 +55,10 @@ export async function requestSignupOtp(input: RegisterInput): Promise<{ error: s
   return { success: true }
 }
 
-/** Step 2 of signup: the emailed code proves the address is theirs, then the account is created and signed in. */
+/**
+ * Step 2 of signup: the emailed code proves the address is theirs, then the account is created and signed in.
+ * Without email credits the account is created anyway but flagged unverified, which limits the orders it can see.
+ */
 export async function customerRegister(input: RegisterInput & { code: string }): Promise<CustomerAuthResult> {
   const fullName = input.fullName.trim()
   const email = input.email.trim().toLowerCase()
@@ -60,10 +67,14 @@ export async function customerRegister(input: RegisterInput & { code: string }):
   if (problem) return problem
   // A page opened before the OTP step existed still calls this without a code; treat that as "no code" rather than crashing.
   const code = typeof input.code === 'string' ? input.code.trim() : ''
-  if (!/^\d{6}$/.test(code)) return { error: 'Please enter the 6-digit code from your email. If this page was open for a while, refresh it and register again.' }
-
-  const verified = await checkOtp(email, 'signup', code)
-  if (!verified.ok) return { error: verified.error }
+  const hasCode = /^\d{6}$/.test(code)
+  if (hasCode) {
+    const verified = await checkOtp(email, 'signup', code)
+    if (!verified.ok) return { error: verified.error }
+  } else if (await hasEmailCredits()) {
+    // Decided here, not by the browser: a code is only optional while none can be sent.
+    return { error: 'Please enter the 6-digit code from your email. If this page was open for a while, refresh it and register again.' }
+  }
 
   const admin = createAdminClient()
   const { data: created, error: createError } = await admin.auth.admin.createUser({
@@ -71,6 +82,8 @@ export async function customerRegister(input: RegisterInput & { code: string }):
     password: input.password,
     email_confirm: true,
     user_metadata: { full_name: fullName },
+    // app_metadata can only be written by the server, so the customer cannot clear this.
+    app_metadata: { email_unverified: !hasCode },
   })
   if (createError || !created.user) {
     const exists = /already|registered|exists/i.test(createError?.message ?? '')
