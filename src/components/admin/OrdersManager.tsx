@@ -31,6 +31,9 @@ import {
 } from "lucide-react";
 import { updateOrderStatus, deleteOrder } from "@/actions/orders";
 import { paymentBucket } from "@/lib/order-payment";
+import { downloadCsv } from "@/lib/csv";
+import { BookWiseOrders, bookKey } from "./BookWiseOrders";
+import { FilteredStats } from "./FilteredStats";
 import { CreateShipmentButton } from "./CreateShipmentButton";
 import { PreorderHold } from "./PreorderHold";
 import { TrackShipmentButton } from "./TrackShipmentButton";
@@ -144,6 +147,38 @@ const STATUS_OPTIONS = [
 
 const PAGE_SIZES = [25, 50, 100];
 
+type DateFilter = "all" | "today" | "7d" | "30d" | "month";
+
+const DATE_LABELS: Record<DateFilter, string> = {
+  all: "All Time",
+  today: "Today",
+  "7d": "Last 7 days",
+  "30d": "Last 30 days",
+  month: "This month",
+};
+
+const PAYMENT_LABELS: Record<string, string> = {
+  all: "All Payments",
+  paid: "Paid Only",
+  cod: "COD Orders",
+  pending: "Unpaid / Pending",
+};
+
+function inDateRange(createdAt: string, filter: DateFilter): boolean {
+  if (filter === "all") return true;
+  const now = new Date();
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const from =
+    filter === "today"
+      ? startOfToday
+      : filter === "7d"
+        ? new Date(startOfToday.getTime() - 6 * 86400000)
+        : filter === "30d"
+          ? new Date(startOfToday.getTime() - 29 * 86400000)
+          : new Date(now.getFullYear(), now.getMonth(), 1);
+  return new Date(createdAt) >= from;
+}
+
 export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { orders: Order[]; initialQuery?: string }) {
   const [orders, setOrders] = useState<Order[]>(initialOrders);
   const [searchQuery, setSearchQuery] = useState(initialQuery);
@@ -152,7 +187,9 @@ export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { or
   const [sortBy, setSortBy] = useState<"newest" | "oldest" | "highest" | "lowest">("newest");
   const [selectedOrder, setSelectedOrder] = useState<Order | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
-  const [dateFilter, setDateFilter] = useState<"all" | "today" | "7d" | "30d" | "month">("all");
+  const [dateFilter, setDateFilter] = useState<DateFilter>("all");
+  const [view, setView] = useState<"orders" | "books">("orders");
+  const [bookFilter, setBookFilter] = useState("all");
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [pageSize, setPageSize] = useState(PAGE_SIZES[0]);
   const [pageState, setPageState] = useState({ key: "", page: 1 });
@@ -227,6 +264,15 @@ export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { or
     return counts;
   }, [orders]);
 
+  // Every book that appears in an order, for the book filter.
+  const bookOptions = useMemo(() => {
+    const titles = new Map<string, string>();
+    for (const order of orders) {
+      for (const item of order.order_items ?? []) titles.set(bookKey(item), item.product_name);
+    }
+    return [...titles.entries()].sort((a, b) => a[1].localeCompare(b[1]));
+  }, [orders]);
+
   const filteredOrders = useMemo(() => {
     return orders
       .filter((order) => {
@@ -248,19 +294,10 @@ export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { or
           return false;
         }
 
-        if (dateFilter !== "all") {
-          const now = new Date();
-          const placed = new Date(order.created_at);
-          const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-          const from =
-            dateFilter === "today"
-              ? startOfToday
-              : dateFilter === "7d"
-                ? new Date(startOfToday.getTime() - 6 * 86400000)
-                : dateFilter === "30d"
-                  ? new Date(startOfToday.getTime() - 29 * 86400000)
-                  : new Date(now.getFullYear(), now.getMonth(), 1);
-          if (placed < from) return false;
+        if (!inDateRange(order.created_at, dateFilter)) return false;
+
+        if (bookFilter !== "all" && !order.order_items?.some((i) => bookKey(i) === bookFilter)) {
+          return false;
         }
 
         if (searchQuery.trim()) {
@@ -305,10 +342,10 @@ export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { or
         }
         return 0;
       });
-  }, [orders, selectedStatusTab, paymentFilter, dateFilter, searchQuery, sortBy]);
+  }, [orders, selectedStatusTab, paymentFilter, dateFilter, bookFilter, searchQuery, sortBy]);
 
   // Only one page of rows is rendered; thousands at once freeze the browser. Totals, search and export still use every order.
-  const filterKey = [selectedStatusTab, paymentFilter, dateFilter, searchQuery, sortBy, pageSize].join("|");
+  const filterKey = [selectedStatusTab, paymentFilter, dateFilter, bookFilter, searchQuery, sortBy, pageSize].join("|");
   const totalPages = Math.max(1, Math.ceil(filteredOrders.length / pageSize));
   // Changing any filter starts again from page 1.
   const page = Math.min(pageState.key === filterKey ? pageState.page : 1, totalPages);
@@ -351,7 +388,8 @@ export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { or
       "City",
       "State",
       "Pincode",
-      "Items Count",
+      "Books",
+      "Total Copies",
       "Total Amount",
       "Payment Method",
       "Payment Status",
@@ -361,35 +399,61 @@ export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { or
     ];
 
     const rows = exportRows.map((o) => [
-      `"${o.order_number}"`,
-      `"${new Date(o.created_at).toISOString()}"`,
-      `"${(o.customer_name ?? "").replace(/"/g, '""')}"`,
-      `"${o.customer_email ?? ""}"`,
-      `"${o.customer_phone ?? ""}"`,
-      `"${(o.shipping_address ?? "").replace(/"/g, '""')}"`,
-      `"${o.city ?? ""}"`,
-      `"${o.state ?? ""}"`,
-      `"${o.pincode ?? ""}"`,
-      o.order_items?.length ?? 0,
+      o.order_number,
+      new Date(o.created_at).toISOString(),
+      o.customer_name,
+      o.customer_email,
+      o.customer_phone,
+      o.shipping_address,
+      o.city,
+      o.state,
+      o.pincode,
+      (o.order_items ?? []).map((i) => `${i.product_name} x ${i.quantity || 1}`).join("; "),
+      (o.order_items ?? []).reduce((sum, i) => sum + (i.quantity || 1), 0),
       o.total_amount,
-      `"${o.payment_method ?? ""}"`,
-      `"${o.payment_status ?? ""}"`,
-      `"${o.order_status}"`,
-      `"${o.shipment_status ?? ""}"`,
-      `"${o.awb_number ?? ""}"`,
+      o.payment_method,
+      o.payment_status,
+      o.order_status,
+      o.shipment_status,
+      o.awb_number,
     ]);
 
-    const csvContent =
-      "data:text/csv;charset=utf-8," +
-      [headers.join(","), ...rows.map((e) => e.join(","))].join("\n");
-    const encodedUri = encodeURI(csvContent);
-    const link = document.createElement("a");
-    link.setAttribute("href", encodedUri);
-    link.setAttribute("download", `Devanagari_Orders_${new Date().toISOString().split("T")[0]}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    downloadCsv(`Devanagari_Orders_${new Date().toISOString().split("T")[0]}.csv`, headers, rows);
   };
+
+  const activeFilters = [
+    selectedStatusTab !== "all" && `Status: ${STATUS_CONFIG[selectedStatusTab]?.label ?? selectedStatusTab}`,
+    paymentFilter !== "all" && PAYMENT_LABELS[paymentFilter],
+    dateFilter !== "all" && DATE_LABELS[dateFilter],
+    bookFilter !== "all" && bookOptions.find(([key]) => key === bookFilter)?.[1],
+    searchQuery.trim() && `Search: ${searchQuery.trim()}`,
+  ].filter((label): label is string => Boolean(label));
+
+  const clearFilters = () => {
+    setSearchQuery("");
+    setSelectedStatusTab("all");
+    setPaymentFilter("all");
+    setDateFilter("all");
+    setBookFilter("all");
+  };
+
+  const dateSelect = (
+    <div className="flex items-center gap-1.5 rounded-md border border-gray-300 bg-white px-3 py-1.5">
+      <Calendar className="h-3.5 w-3.5 text-gray-400" />
+      <select
+        value={dateFilter}
+        onChange={(e) => setDateFilter(e.target.value as DateFilter)}
+        aria-label="Filter by date"
+        className="cursor-pointer bg-transparent text-xs font-medium text-gray-700 focus:outline-none"
+      >
+        <option value="all">All Time</option>
+        <option value="today">Today</option>
+        <option value="7d">Last 7 days</option>
+        <option value="30d">Last 30 days</option>
+        <option value="month">This month</option>
+      </select>
+    </div>
+  );
 
   return (
     <div className="space-y-6">
@@ -494,6 +558,55 @@ export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { or
         })}
       </div>
 
+      {/* View switch */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="inline-flex rounded-lg bg-gray-100 p-1 text-sm">
+          {(
+            [
+              ["orders", "All Orders"],
+              ["books", "Book-wise"],
+            ] as const
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setView(id)}
+              aria-pressed={view === id}
+              className={`rounded-md px-4 py-1.5 font-semibold transition ${
+                view === id ? "bg-white text-gray-900 shadow-sm" : "text-gray-500 hover:text-gray-900"
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        {view === "books" && dateSelect}
+      </div>
+
+      {view === "books" ? (
+        <div className="space-y-4">
+          {dateFilter !== "all" && (
+            <FilteredStats
+              orders={orders.filter((o) => inDateRange(o.created_at, dateFilter))}
+              bookFilter="all"
+              filters={[DATE_LABELS[dateFilter]]}
+              onClear={() => setDateFilter("all")}
+            />
+          )}
+        <BookWiseOrders
+          orders={orders.filter((o) => inDateRange(o.created_at, dateFilter))}
+          onViewOrders={(key) => {
+            // Show every confirmed and pending order for this book, whatever was filtered before.
+            setSearchQuery("");
+            setSelectedStatusTab("all");
+            setPaymentFilter("all");
+            setBookFilter(key);
+            setView("orders");
+          }}
+        />
+        </div>
+      ) : (
+        <>
       {/* Filters */}
       <div className="space-y-3">
         <div className="flex flex-wrap items-center gap-2 border-b border-gray-200 pb-3">
@@ -553,18 +666,22 @@ export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { or
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {dateSelect}
+
             <div className="flex items-center gap-1.5 rounded-md border border-gray-300 bg-white px-3 py-1.5">
-              <Calendar className="h-3.5 w-3.5 text-gray-400" />
+              <BookOpen className="h-3.5 w-3.5 text-gray-400" />
               <select
-                value={dateFilter}
-                onChange={(e) => setDateFilter(e.target.value as typeof dateFilter)}
-                className="cursor-pointer bg-transparent text-xs font-medium text-gray-700 focus:outline-none"
+                value={bookFilter}
+                onChange={(e) => setBookFilter(e.target.value)}
+                aria-label="Filter by book"
+                className="max-w-[190px] cursor-pointer truncate bg-transparent text-xs font-medium text-gray-700 focus:outline-none"
               >
-                <option value="all">All Time</option>
-                <option value="today">Today</option>
-                <option value="7d">Last 7 days</option>
-                <option value="30d">Last 30 days</option>
-                <option value="month">This month</option>
+                <option value="all">All Books</option>
+                {bookOptions.map(([key, title]) => (
+                  <option key={key} value={key}>
+                    {title}
+                  </option>
+                ))}
               </select>
             </div>
 
@@ -598,6 +715,10 @@ export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { or
           </div>
         </div>
       </div>
+
+      {activeFilters.length > 0 && (
+        <FilteredStats orders={filteredOrders} bookFilter={bookFilter} filters={activeFilters} onClear={clearFilters} />
+      )}
 
       {/* Orders table */}
       <div ref={tableRef} className={card + " scroll-mt-20 overflow-hidden"}>
@@ -742,43 +863,24 @@ export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { or
 
                     {/* Items */}
                     <td className="px-2 py-3 align-top">
-                      <div className="space-y-1.5">
-                        <div className="flex items-center -space-x-2">
-                          {(order.order_items ?? []).slice(0, 3).map((item, idx) => {
-                            const img = item.books?.image_url;
-                            return (
-                              <div
-                                key={item.id || idx}
-                                className="relative h-10 w-7 shrink-0 overflow-hidden rounded border-2 border-white bg-gray-100"
-                                title={item.product_name}
-                              >
-                                {img ? (
-                                  // eslint-disable-next-line @next/next/no-img-element
-                                  <img src={img} alt="" className="h-full w-full object-cover" />
-                                ) : (
-                                  <div className="flex h-full w-full items-center justify-center text-gray-300">
-                                    <BookOpen className="h-3.5 w-3.5" />
-                                  </div>
-                                )}
-                              </div>
-                            );
-                          })}
-                          {(order.order_items ?? []).length > 3 && (
-                            <span className="flex h-7 w-7 items-center justify-center rounded-full border-2 border-white bg-gray-200 text-[10px] font-semibold text-gray-600">
-                              +{(order.order_items?.length ?? 0) - 3}
-                            </span>
-                          )}
-                        </div>
-                        <p className="line-clamp-2 max-w-[110px] text-xs font-medium leading-relaxed text-gray-700" title={order.order_items?.[0]?.product_name}>
-                          {order.order_items?.[0]?.product_name ?? "Book"}
-                        </p>
-                        <span className="block text-xs text-gray-400">
-                          {(() => {
-                            const units = order.order_items?.reduce((s, i) => s + (i.quantity || 1), 0) || 1;
-                            return `${units} ${units === 1 ? "unit" : "units"}`;
-                          })()}
-                        </span>
-                      </div>
+                      <ul className="space-y-2">
+                        {(order.order_items ?? []).map((item, idx) => (
+                          <li key={item.id || idx} className="flex items-start gap-1.5" title={item.product_name}>
+                            <div className="flex h-8 w-6 shrink-0 items-center justify-center overflow-hidden rounded border border-gray-200 bg-gray-100 text-gray-300">
+                              {item.books?.image_url ? (
+                                // eslint-disable-next-line @next/next/no-img-element
+                                <img src={item.books.image_url} alt="" loading="lazy" className="h-full w-full object-cover" />
+                              ) : (
+                                <BookOpen className="h-3 w-3" />
+                              )}
+                            </div>
+                            <div className="w-[120px]">
+                              <p className="line-clamp-2 text-xs font-medium leading-relaxed text-gray-700">{item.product_name}</p>
+                              <span className="text-xs font-semibold text-gray-500">Qty: {item.quantity || 1}</span>
+                            </div>
+                          </li>
+                        ))}
+                      </ul>
                     </td>
 
                     {/* Total & payment */}
@@ -896,12 +998,7 @@ export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { or
                     </p>
                     <button
                       type="button"
-                      onClick={() => {
-                        setSearchQuery("");
-                        setSelectedStatusTab("all");
-                        setPaymentFilter("all");
-                        setDateFilter("all");
-                      }}
+                      onClick={clearFilters}
                       className="mt-5 inline-flex items-center gap-2 rounded-lg border border-rose-200 bg-white px-4 py-2 text-sm font-semibold text-brand-600 shadow-sm transition hover:bg-rose-50"
                     >
                       <SlidersHorizontal className="h-4 w-4" />
@@ -958,6 +1055,8 @@ export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { or
           </div>
         )}
       </div>
+        </>
+      )}
 
       {selectedOrder && (
         <OrderDetailsModal
