@@ -10,6 +10,34 @@ export type SendEmailArgs = {
 
 export type SendEmailResult = { ok: true; messageId?: string } | { ok: false; error: string }
 
+let creditsOkUntil = 0
+
+/**
+ * When the daily limit is used up Brevo still accepts a send request and then silently drops the email,
+ * so the remaining credits have to be checked first. If the check itself fails, sending is attempted.
+ */
+export async function hasEmailCredits(): Promise<boolean> {
+  const apiKey = process.env.BREVO_API_KEY
+  if (!apiKey || Date.now() < creditsOkUntil) return true
+  try {
+    const res = await fetch('https://api.brevo.com/v3/account', {
+      headers: { 'api-key': apiKey, accept: 'application/json' },
+      cache: 'no-store',
+      signal: AbortSignal.timeout(8000),
+    })
+    if (!res.ok) return true
+    const data = (await res.json()) as { plan?: { type?: string; credits?: number; creditsType?: string }[] }
+    const limits = (data.plan ?? []).filter((plan) => plan.creditsType === 'sendLimit' && plan.type !== 'sms')
+    if (!limits.length) return true
+    const left = Math.max(...limits.map((plan) => plan.credits ?? 0))
+    // Remember the answer briefly only while there is plenty left.
+    if (left > 50) creditsOkUntil = Date.now() + 60 * 1000
+    return left > 0
+  } catch {
+    return true
+  }
+}
+
 export async function sendEmail(args: SendEmailArgs): Promise<SendEmailResult> {
   const apiKey = process.env.BREVO_API_KEY
   const senderEmail = process.env.BREVO_SENDER_EMAIL
@@ -19,6 +47,8 @@ export async function sendEmail(args: SendEmailArgs): Promise<SendEmailResult> {
   if (!senderEmail) return { ok: false, error: 'BREVO_SENDER_EMAIL is not set' }
 
   const recipients = (Array.isArray(args.to) ? args.to : [args.to]).map((email) => ({ email }))
+
+  if (!(await hasEmailCredits())) return { ok: false, error: 'No Brevo email credits left' }
 
   const res = await fetch(BREVO_ENDPOINT, {
     method: 'POST',

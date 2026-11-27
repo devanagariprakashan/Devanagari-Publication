@@ -1,5 +1,5 @@
 import { createAdminClient } from '@/lib/supabase/admin'
-import { sendEmail } from '@/lib/brevo'
+import { hasEmailCredits, sendEmail } from '@/lib/brevo'
 import { adminNewOrderEmail, orderConfirmationEmail, type AdminOrderEmailData, type OrderEmailData } from '@/lib/emails'
 import { parseNotifyEmails } from '@/lib/order-notify'
 
@@ -16,6 +16,11 @@ export function siteUrlFrom(request: Request): string {
 export async function sendOrderConfirmation(orderId: string, siteUrl: string): Promise<void> {
   const admin = createAdminClient()
   try {
+    // Out of email credits: leave the order unclaimed so the confirmation can go out later.
+    if (!(await hasEmailCredits())) {
+      console.error('Order confirmation email postponed: no Brevo credits left')
+      return
+    }
     const { data: claimed } = await admin
       .from('orders')
       .update({ confirmation_email_sent_at: new Date().toISOString() })

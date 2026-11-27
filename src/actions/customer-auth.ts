@@ -46,7 +46,7 @@ export async function requestSignupOtp(input: RegisterInput): Promise<{ error: s
   if (!sent.ok) {
     console.error('Signup OTP email failed', sent.error)
     await discardOtp(email, 'signup')
-    return { error: 'We could not send the verification email. Please check the address and try again.' }
+    return { error: 'We could not send the verification email right now. Please try again after some time.' }
   }
   return { success: true }
 }

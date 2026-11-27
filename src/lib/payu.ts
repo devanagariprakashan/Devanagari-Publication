@@ -84,3 +84,29 @@ export function verifyPayuResponseHash(data: Record<string, string>) {
 export function payuConfig() {
   return { key: requiredEnv("PAYU_KEY"), salt: requiredEnv("PAYU_SALT") };
 }
+
+export type PayuTransaction = {
+  status?: string;
+  unmappedstatus?: string;
+  mihpayid?: string;
+  amt?: string;
+  transaction_amount?: string;
+};
+
+/** Asks PayU what really happened to these transactions (at most 20 per call). */
+export async function verifyPayuTransactions(txnids: string[]): Promise<Record<string, PayuTransaction>> {
+  const { key, salt } = payuConfig();
+  const live = new URL(PAYU_PAYMENT_URL).hostname === "secure.payu.in";
+  const command = "verify_payment";
+  const var1 = txnids.join("|");
+  const response = await fetch(`https://${live ? "info" : "test"}.payu.in/merchant/postservice.php?form=2`, {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" },
+    body: new URLSearchParams({ key, command, var1, hash: payuHash([key, command, var1, salt]) }),
+    signal: AbortSignal.timeout(10000),
+  });
+  if (!response.ok) throw new Error(`PayU verify returned HTTP ${response.status}`);
+  const body = (await response.json()) as { transaction_details?: Record<string, PayuTransaction> };
+  if (!body.transaction_details) throw new Error("PayU verify returned no transaction details");
+  return body.transaction_details;
+}

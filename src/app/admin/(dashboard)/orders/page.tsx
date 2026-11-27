@@ -1,5 +1,7 @@
+import { headers } from "next/headers";
 import { after } from "next/server";
 import { createClient } from "@/lib/supabase/server";
+import { reconcilePayments } from "@/lib/payu-reconcile";
 import { syncOrderStatusesFromIthink } from "@/lib/ithink-sync";
 import { OrdersManager } from "@/components/admin/OrdersManager";
 import type { Order } from "@/components/admin/OrdersManager";
@@ -33,6 +35,9 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
   // Refresh statuses from iThink after the page is sent (throttled), so a slow courier API never holds up the admin.
   // Changes show on the next load.
   after(() => syncOrderStatusesFromIthink().catch((error) => console.error("iThink status sync failed", error)));
+  // Also re-checks unpaid orders with PayU, for payments that never got reported back.
+  const siteUrl = process.env.NEXT_PUBLIC_SITE_URL?.trim().replace(/\/+$/, "") || `https://${(await headers()).get("host")}`;
+  after(() => reconcilePayments(siteUrl));
   const orders = await fetchAllOrders();
 
   return (

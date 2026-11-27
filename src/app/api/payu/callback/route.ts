@@ -18,7 +18,8 @@ export async function POST(request: Request) {
     verifyPayuResponseHash(data),
   );
   const status = data.status?.toLowerCase() === "success" && valid ? "paid" : "failed";
-  if (orderId) {
+  // Only a response signed by PayU may change an order; anyone can post to this address.
+  if (orderId && valid) {
     await admin.from("orders").update({
       payment_status: status, order_status: status === "paid" ? "confirmed" : "payment_failed",
       payment_id: data.mihpayid || null,

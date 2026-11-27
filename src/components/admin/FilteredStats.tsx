@@ -29,6 +29,7 @@ export function FilteredStats({
   let sent = 0;
   let copies = 0;
   let unpaidCopies = 0;
+  const oneBook = bookFilter !== "all";
 
   for (const order of orders) {
     const bucket = paymentBucket(order);
@@ -36,7 +37,17 @@ export function FilteredStats({
       dropped += 1;
       continue;
     }
-    const amount = Number(order.total_amount) || 0;
+    const confirmed = bucket === "paid" || order.payment_method === "cod";
+    let bookAmount = 0;
+    for (const item of order.order_items ?? []) {
+      if (oneBook && bookKey(item) !== bookFilter) continue;
+      const quantity = item.quantity || 1;
+      bookAmount += quantity * (Number(item.unit_price) || 0);
+      if (confirmed) copies += quantity;
+      else unpaidCopies += quantity;
+    }
+    // With a book selected, other books in the same order must not be added to its amount.
+    const amount = oneBook ? bookAmount : Number(order.total_amount) || 0;
     if (bucket === "paid") {
       paidAmount += amount;
       paidCount += 1;
@@ -45,18 +56,12 @@ export function FilteredStats({
       unpaidCount += 1;
     }
     if (order.order_status === "shipped" || order.order_status === "delivered") sent += 1;
-    const confirmed = bucket === "paid" || order.payment_method === "cod";
-    for (const item of order.order_items ?? []) {
-      if (bookFilter !== "all" && bookKey(item) !== bookFilter) continue;
-      if (confirmed) copies += item.quantity || 1;
-      else unpaidCopies += item.quantity || 1;
-    }
   }
 
   const tiles = [
     { label: "Orders", value: String(orders.length), sub: "Matching filters", color: "text-gray-900" },
-    { label: "Paid Amount", value: money(paidAmount), sub: plural(paidCount), color: "text-emerald-700" },
-    { label: "Unpaid Amount", value: money(unpaidAmount), sub: plural(unpaidCount), color: "text-orange-600" },
+    { label: oneBook ? "Paid (this book)" : "Paid Amount", value: money(paidAmount), sub: plural(paidCount), color: "text-emerald-700" },
+    { label: oneBook ? "Unpaid (this book)" : "Unpaid Amount", value: money(unpaidAmount), sub: plural(unpaidCount), color: "text-orange-600" },
     { label: "Copies (Paid/COD)", value: String(copies), sub: `${unpaidCopies} payment pending`, color: "text-gray-900" },
     { label: "Shipped / Delivered", value: String(sent), sub: plural(sent), color: "text-indigo-700" },
     { label: "Cancelled / Failed", value: String(dropped), sub: "Not counted in amounts", color: "text-rose-600" },
@@ -89,8 +94,10 @@ export function FilteredStats({
         ))}
       </div>
 
-      {bookFilter !== "all" && (
-        <p className="text-xs text-gray-500">Copies are for the selected book only. Amounts are full order totals, including any other books in those orders.</p>
+      {oneBook && (
+        <p className="text-xs text-gray-500">
+          Amounts and copies are for the selected book only (book price × quantity). Delivery charges and coupon discounts are not included.
+        </p>
       )}
     </div>
   );

@@ -1,5 +1,7 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextRequest, NextResponse, after } from "next/server";
 import crypto from "node:crypto";
+import { siteUrlFrom } from "@/lib/order-emails";
+import { reconcilePayments } from "@/lib/payu-reconcile";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createPayuRequestHash, PAYU_PAYMENT_URL, payuConfig } from "@/lib/payu";
 import { findCoupon } from "@/lib/coupons";
@@ -93,6 +95,9 @@ export async function POST(request: NextRequest) {
       key, txnid, amount: fields.amount, productinfo, firstname: fullName, email,
       udf1: order.id, udf2: orderNumber,
     });
+    // New checkouts also drive the check for earlier payments PayU never reported back (throttled).
+    const siteUrl = siteUrlFrom(request);
+    after(() => reconcilePayments(siteUrl));
     return NextResponse.json({ action: PAYU_PAYMENT_URL, fields });
   } catch (error) {
     console.error("PayU initiation failed", error);

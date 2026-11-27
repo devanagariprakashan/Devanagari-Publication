@@ -34,6 +34,7 @@ import { paymentBucket } from "@/lib/order-payment";
 import { downloadCsv } from "@/lib/csv";
 import { BookWiseOrders, bookKey } from "./BookWiseOrders";
 import { FilteredStats } from "./FilteredStats";
+import { VerifyPaymentsButton } from "./VerifyPaymentsButton";
 import { CreateShipmentButton } from "./CreateShipmentButton";
 import { PreorderHold } from "./PreorderHold";
 import { TrackShipmentButton } from "./TrackShipmentButton";
@@ -467,10 +468,13 @@ export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { or
               Track orders, payments, and shipments. Manage your store orders with ease.
             </p>
           </div>
-          <button type="button" onClick={exportToCSV} className={btnSecondary}>
-            <Download className="mr-2 h-4 w-4" />
-            {selectedIds.size > 0 ? `Export selected (${selectedIds.size})` : "Export CSV"}
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <VerifyPaymentsButton />
+            <button type="button" onClick={exportToCSV} className={btnSecondary}>
+              <Download className="mr-2 h-4 w-4" />
+              {selectedIds.size > 0 ? `Export selected (${selectedIds.size})` : "Export CSV"}
+            </button>
+          </div>
         </div>
       </div>
 
