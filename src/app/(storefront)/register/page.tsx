@@ -15,7 +15,7 @@ import {
   CheckCircle2,
 } from "lucide-react";
 import AuthLayout from "@/components/auth/AuthLayout";
-import { customerRegister, requestSignupOtp } from "@/actions/customer-auth";
+import { customerRegister, requestSignupOtp, signupNeedsOtp } from "@/actions/customer-auth";
 import { useCartWishlist } from "@/components/providers/CartWishlistProvider";
 
 export default function RegisterPage() {
@@ -36,6 +36,14 @@ export default function RegisterPage() {
   const [step, setStep] = useState<"details" | "verify">("details");
   const [code, setCode] = useState("");
   const [resendIn, setResendIn] = useState(0);
+  // Only decides the button wording; the server enforces whether a code is needed.
+  const [otpRequired, setOtpRequired] = useState(true);
+
+  useEffect(() => {
+    signupNeedsOtp()
+      .then(setOtpRequired)
+      .catch(() => undefined);
+  }, []);
 
   useEffect(() => {
     if (resendIn <= 0) return;
@@ -407,11 +415,11 @@ export default function RegisterPage() {
             {isLoading ? (
               <>
                 <Loader2 className="w-4 h-4 animate-spin" />
-                <span>{step === "details" ? "Sending code..." : "Verifying..."}</span>
+                <span>{step === "verify" ? "Verifying..." : otpRequired ? "Sending code..." : "Creating account..."}</span>
               </>
             ) : (
               <>
-                <span>{step === "details" ? "Send verification code" : "Verify & Create Account"}</span>
+                <span>{step === "verify" ? "Verify & Create Account" : otpRequired ? "Send verification code" : "Create Account"}</span>
                 <ArrowRight className="w-4 h-4" strokeWidth={2.2} />
               </>
             )}

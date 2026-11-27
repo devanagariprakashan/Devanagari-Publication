@@ -33,6 +33,11 @@ async function validateRegistration(input: RegisterInput): Promise<{ error: stri
   return null
 }
 
+/** Whether signing up currently involves an emailed code (not while email credits are used up). */
+export async function signupNeedsOtp(): Promise<boolean> {
+  return hasEmailCredits()
+}
+
 /**
  * Step 1 of signup: checks the details and emails a 6-digit code. Nothing is created yet.
  * While no email credits are left a code cannot be sent, so `skipOtp` tells the page to register without one.
