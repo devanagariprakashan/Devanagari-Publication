@@ -1002,8 +1002,9 @@ function ShopContent() {
                         </div>
 
                         {/* Price & Cart Action */}
-                        <div className="pt-2 sm:pt-3 border-t border-gray-100 flex items-center justify-between gap-1">
-                          <div className="min-w-0">
+                        {/* Stacked on mobile so the button never covers the price */}
+                        <div className="pt-2 sm:pt-3 border-t border-gray-100 flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-2">
+                          <div className="flex flex-wrap items-baseline justify-between gap-x-1 sm:block">
                             <div className="flex items-baseline gap-1 sm:gap-1.5">
                               <span className="text-[15px] sm:text-base font-extrabold text-gray-900">
                                 ₹{book.price}
@@ -1020,7 +1021,7 @@ function ShopContent() {
                           <button
                             type="button"
                             onClick={() => handleAddToCart(book)}
-                            className={`px-2.5 py-1.5 sm:px-3 sm:py-2 rounded-xl text-[11px] sm:text-xs font-bold flex items-center gap-1 sm:gap-1.5 shrink-0 transition-all active:scale-95 cursor-pointer ${
+                            className={`w-full sm:w-auto sm:ml-auto justify-center px-2.5 py-2 sm:px-3 rounded-xl text-[11px] sm:text-xs font-bold flex items-center gap-1 sm:gap-1.5 shrink-0 transition-all active:scale-95 cursor-pointer ${
                               isCarted
                                 ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
                                 : "bg-[#C61821] hover:bg-[#8F0E15] text-white shadow-xs"

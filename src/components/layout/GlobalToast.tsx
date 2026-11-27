@@ -15,7 +15,7 @@ export default function GlobalToast() {
   const isWishlist = toast.type === "wishlist";
 
   return (
-    <div className="fixed bottom-20 md:bottom-6 right-4 sm:right-6 z-[120] max-w-sm w-full animate-in fade-in slide-in-from-bottom-5 duration-200">
+    <div className="fixed bottom-20 md:bottom-6 left-4 right-4 sm:left-auto sm:right-6 z-[120] max-w-sm sm:w-full mx-auto animate-in fade-in slide-in-from-bottom-5 duration-200">
       <div className="bg-[#111827] text-white p-3.5 sm:p-4 rounded-2xl shadow-2xl border border-gray-700/80 flex items-start gap-3 backdrop-blur-md">
         {/* Left Icon / Image */}
         {toast.image ? (

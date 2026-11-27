@@ -1245,10 +1245,11 @@ export default function CheckoutPage() {
                             />
                           </div>
                           <div className="min-w-0">
-                            <h4 className="font-bold text-xs sm:text-sm text-gray-900 truncate leading-snug">
+                            {/* Roomy line-height: Devanagari matras get clipped with tight leading */}
+                            <h4 className="font-bold text-xs sm:text-sm text-gray-900 line-clamp-2 leading-relaxed sm:leading-relaxed">
                               {item.title}
                             </h4>
-                            <p className="text-[11px] text-gray-500 truncate mt-0.5">
+                            <p className="text-[11px] text-gray-500 truncate leading-relaxed mt-0.5">
                               by {item.author || "Dnyanagari Prakashan"}
                             </p>
                             {item.quantity > 1 && (
