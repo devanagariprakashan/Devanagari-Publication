@@ -3,10 +3,51 @@ import { headers } from 'next/headers'
 import { after } from 'next/server'
 import { sendOrderConfirmation } from '@/lib/order-emails'
 import { checkWithPayu, unpaidOrdersQuery, type PaymentCheck, type UnpaidOrder } from '@/lib/payu-reconcile'
+import { verifyPayuTransactions, type PayuTransaction } from '@/lib/payu'
 import { isAdmin } from '@/lib/require-admin'
+import { createAdminClient } from '@/lib/supabase/admin'
 
 // Small enough to finish well within a server function's time limit.
 const BATCH_SIZE = 60
+
+// PayU's wording turned into one short, plain line for the orders list.
+function likelyReason(payment: PayuTransaction | undefined): string {
+  const status = payment?.status?.toLowerCase()
+  if (status === 'success') return 'PayU shows success. Press "Verify Payments".'
+  if (status === 'pending') return 'Waiting for the bank to confirm'
+  if (status !== 'failure') return 'Payment never reached PayU'
+
+  const detail = `${payment?.unmappedstatus ?? ''} ${payment?.error_Message ?? ''}`.toLowerCase()
+  if (detail.includes('back button')) return 'Customer pressed back on the payment page'
+  if (detail.includes('cancel')) return 'Customer cancelled the payment'
+  if (detail.includes('debit failed')) return 'Money was not debited from the account'
+  if (detail.includes('not enabled') || detail.includes('restriction')) return 'Card or account not allowed for online payment'
+  if (detail.includes('bank') || detail.includes('authoriz')) return 'Bank declined or failed the payment'
+  if (detail.includes('bounced')) return 'Left the payment page without paying'
+  if (detail.includes('dropped')) return 'Customer left the payment midway'
+  return 'Payment was not completed'
+}
+
+/** The probable reason an online order is unpaid, read live from PayU. Admin only. */
+export async function getPaymentReason(orderId: string): Promise<string | null> {
+  try {
+    if (!(await isAdmin()) || typeof orderId !== 'string') return null
+    const { data: order, error } = await createAdminClient()
+      .from('orders')
+      .select('gateway_order_id')
+      .eq('id', orderId)
+      .eq('payment_method', 'online')
+      .in('payment_status', ['pending', 'failed'])
+      .maybeSingle()
+    if (error) throw error
+    if (!order?.gateway_order_id) return null
+    const payments = await verifyPayuTransactions([order.gateway_order_id])
+    return likelyReason(payments[order.gateway_order_id])
+  } catch (error) {
+    console.error('Reading the payment reason failed', error)
+    return null
+  }
+}
 
 export type VerifyBatchResult = { error: string } | (PaymentCheck & { total: number; nextCursor: string | null })
 

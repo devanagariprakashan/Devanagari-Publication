@@ -91,6 +91,7 @@ export type PayuTransaction = {
   mihpayid?: string;
   amt?: string;
   transaction_amount?: string;
+  error_Message?: string;
 };
 
 // PayU's merchant API: every command is signed as key|command|var1|salt.

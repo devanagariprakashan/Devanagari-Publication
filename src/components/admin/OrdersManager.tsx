@@ -35,6 +35,7 @@ import { BookWiseOrders, bookKey } from "./BookWiseOrders";
 import { FilteredStats } from "./FilteredStats";
 import { VerifyPaymentsButton } from "./VerifyPaymentsButton";
 import { RefundControls } from "./RefundControls";
+import { getPaymentReason } from "@/actions/payments";
 import { WhatsAppIcon } from "@/components/icons/WhatsAppIcon";
 import { CreateShipmentButton } from "./CreateShipmentButton";
 import { PreorderHold } from "./PreorderHold";
@@ -1196,6 +1197,24 @@ function OrderDetailsModal({
   const items = order.order_items ?? [];
   const cleanPhone = (order.customer_phone ?? "").replace(/\D/g, "");
 
+  // Why an unpaid order was not paid, read from PayU when the order is opened.
+  const unpaid = order.payment_method === "online" && ["pending", "failed"].includes(order.payment_status);
+  const [reason, setReason] = useState<{ id: string; text: string } | null>(null);
+  useEffect(() => {
+    if (!unpaid) return;
+    let cancelled = false;
+    const show = (text: string) => {
+      if (!cancelled) setReason({ id: order.id, text });
+    };
+    getPaymentReason(order.id)
+      .then((text) => show(text ?? ""))
+      .catch(() => show(""));
+    return () => {
+      cancelled = true;
+    };
+  }, [order.id, unpaid]);
+  const reasonText = reason?.id === order.id ? reason.text : null;
+
   const getStepState = (step: "placed" | "confirmed" | "shipped" | "delivered") => {
     const s = order.order_status;
     if (s === "cancelled") return "cancelled";
@@ -1382,6 +1401,11 @@ function OrderDetailsModal({
               <span className="text-gray-500">Status</span>
               <span className="font-medium capitalize text-gray-900">{order.payment_status}</span>
             </div>
+            {unpaid && reasonText !== "" && (
+              <p className="text-xs font-medium text-red-600">
+                {reasonText === null ? "Checking the reason with PayU..." : `Maybe: ${reasonText}`}
+              </p>
+            )}
             {order.payment_id && (
               <div className="flex items-center justify-between text-xs">
                 <span className="text-gray-500">Payment ID</span>
