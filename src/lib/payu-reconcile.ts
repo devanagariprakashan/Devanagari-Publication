@@ -37,7 +37,8 @@ export function unpaidOrdersQuery(options?: { count: "exact"; head?: boolean }) 
       .from("orders")
       .select("id,order_number,gateway_order_id,total_amount,created_at", options)
       .eq("payment_method", "online")
-      .neq("payment_status", "paid")
+      // Never "not paid": refunded orders must not be marked paid again.
+      .in("payment_status", ["pending", "failed"])
       .in("order_status", ["pending", "payment_failed"])
       .not("gateway_order_id", "is", null)
       // Very new orders are skipped: the customer is probably still paying.
@@ -69,7 +70,7 @@ export async function checkWithPayu(orders: UnpaidOrder[]): Promise<PaymentCheck
           .from("orders")
           .update({ payment_status: "paid", order_status: "confirmed", payment_id: payment.mihpayid || null })
           .eq("id", order.id)
-          .neq("payment_status", "paid")
+          .in("payment_status", ["pending", "failed"])
           .in("order_status", ["pending", "payment_failed"])
           .select("id");
         if (error) throw error;

@@ -79,6 +79,25 @@ const INDIAN_STATES = [
   "Other State / UT",
 ];
 
+const CHECKOUT_DRAFT_KEY = "devanagari_checkout_draft_v1";
+const PAYMENT_FAILED_MESSAGE =
+  "Payment was not completed. If money was deducted, please do not pay again; contact us. Otherwise try again. If your UPI app does not open, open this website in Chrome or choose another payment option.";
+const PAYMENT_PENDING_MESSAGE =
+  "Your payment is still being confirmed. Please do not pay again. Your order will update automatically once the bank confirms it.";
+
+function forgetCheckoutDraft() {
+  try {
+    sessionStorage.removeItem(CHECKOUT_DRAFT_KEY);
+  } catch {
+    // Not essential.
+  }
+}
+
+// The message sits in the payment card, far below where the page opens.
+function showPaymentSection() {
+  window.setTimeout(() => document.getElementById("payment-section")?.scrollIntoView({ behavior: "smooth", block: "start" }), 400);
+}
+
 export default function CheckoutPage() {
   const router = useRouter();
   const { cart, cartCount, clearCart } = useCartWishlist();
@@ -115,6 +134,42 @@ export default function CheckoutPage() {
       console.error("Failed to parse user session", e);
     }
   }, []);
+
+  // A customer coming back from a failed or abandoned payment must not have to type everything again.
+  // Kept for this browser tab only, and cleared once an order goes through.
+  useEffect(() => {
+    try {
+      const draft = JSON.parse(sessionStorage.getItem(CHECKOUT_DRAFT_KEY) ?? "null") as Record<string, unknown> | null;
+      if (!draft) return;
+      const restore = (key: string, set: (value: string) => void) => {
+        const value = draft[key];
+        if (typeof value === "string" && value) set(value);
+      };
+      restore("fullName", setFullName);
+      restore("email", setEmail);
+      restore("phoneNumber", setPhoneNumber);
+      restore("pincode", setPincode);
+      restore("address", setAddress);
+      restore("landmark", setLandmark);
+      restore("city", setCity);
+      restore("state", setState);
+    } catch {
+      // Storage can be blocked; the form simply starts empty.
+    }
+  }, []);
+
+  useEffect(() => {
+    // Skipped while nothing delivery-related is typed, so the first render can't wipe a saved draft.
+    if (!address && !pincode && !city) return;
+    try {
+      sessionStorage.setItem(
+        CHECKOUT_DRAFT_KEY,
+        JSON.stringify({ fullName, email, phoneNumber, pincode, address, landmark, city, state }),
+      );
+    } catch {
+      // Not essential.
+    }
+  }, [fullName, email, phoneNumber, pincode, address, landmark, city, state]);
 
   // Payment Method Selection — "online" covers UPI/Card/NetBanking/Wallets, all handled by PayU's
   // own hosted page after redirect, so there's no real choice for our site to make between them.
@@ -203,15 +258,31 @@ export default function CheckoutPage() {
         setPlacedShipDate(params.get("preorder") === "1" ? formatShipDate(params.get("ship")) : "");
         setIsOrderSuccess(true);
         clearCart();
+        forgetCheckoutDraft();
         window.history.replaceState({}, "", "/checkout");
-      } else if (payuStatus === "failed") {
-        setFormErrors({ payment: "Payment was not completed. You can try again." });
+      } else if (payuStatus === "failed" || payuStatus === "pending") {
+        setFormErrors({ payment: payuStatus === "pending" ? PAYMENT_PENDING_MESSAGE : PAYMENT_FAILED_MESSAGE });
         window.history.replaceState({}, "", "/checkout");
+        showPaymentSection();
       }
     };
     const timer = window.setTimeout(syncPayuResult, 0);
     return () => window.clearTimeout(timer);
   }, [clearCart]);
+
+  // Pressing "back" on the payment page restores this page exactly as it was left, with the
+  // button still stuck on "processing". Unlock it so the customer can try again.
+  useEffect(() => {
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (!event.persisted) return;
+      setIsSubmitting((wasSubmitting) => {
+        if (wasSubmitting) setFormErrors({ payment: PAYMENT_FAILED_MESSAGE });
+        return false;
+      });
+    };
+    window.addEventListener("pageshow", onPageShow);
+    return () => window.removeEventListener("pageshow", onPageShow);
+  }, []);
 
   // Financial calculations
   const totalItemCount = useMemo(() => {
@@ -476,6 +547,7 @@ export default function CheckoutPage() {
       setIsSubmitting(false);
       setIsOrderSuccess(true);
       clearCart();
+      forgetCheckoutDraft();
     } catch (error) {
       setIsSubmitting(false);
       setFormErrors({ payment: error instanceof Error ? error.message : "Unable to create COD order" });

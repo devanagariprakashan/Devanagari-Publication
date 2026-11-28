@@ -3,19 +3,10 @@ import { headers } from 'next/headers'
 import { after } from 'next/server'
 import { sendOrderConfirmation } from '@/lib/order-emails'
 import { checkWithPayu, unpaidOrdersQuery, type PaymentCheck, type UnpaidOrder } from '@/lib/payu-reconcile'
-import { createAdminClient } from '@/lib/supabase/admin'
-import { createClient } from '@/lib/supabase/server'
+import { isAdmin } from '@/lib/require-admin'
 
 // Small enough to finish well within a server function's time limit.
 const BATCH_SIZE = 60
-
-async function isAdmin(): Promise<boolean> {
-  const supabase = await createClient()
-  const { data } = await supabase.auth.getUser()
-  if (!data.user) return false
-  const { data: profile } = await createAdminClient().from('profiles').select('role').eq('id', data.user.id).maybeSingle()
-  return profile?.role === 'admin'
-}
 
 export type VerifyBatchResult = { error: string } | (PaymentCheck & { total: number; nextCursor: string | null })
 

@@ -2,6 +2,7 @@ import { headers } from "next/headers";
 import { after } from "next/server";
 import { createClient } from "@/lib/supabase/server";
 import { reconcilePayments } from "@/lib/payu-reconcile";
+import { syncRefundStatuses } from "@/lib/refund-sync";
 import { syncOrderStatusesFromIthink } from "@/lib/ithink-sync";
 import { OrdersManager } from "@/components/admin/OrdersManager";
 import type { Order } from "@/components/admin/OrdersManager";
@@ -38,6 +39,7 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
   // Also re-checks unpaid orders with PayU, for payments that never got reported back.
   const siteUrl = process.env.NEXT_PUBLIC_SITE_URL?.trim().replace(/\/+$/, "") || `https://${(await headers()).get("host")}`;
   after(() => reconcilePayments(siteUrl));
+  after(() => syncRefundStatuses());
   const orders = await fetchAllOrders();
 
   return (

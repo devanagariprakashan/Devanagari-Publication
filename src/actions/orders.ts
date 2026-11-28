@@ -2,6 +2,8 @@
 import { createClient } from '@/lib/supabase/server'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { revalidatePath } from 'next/cache'
+import { after } from 'next/server'
+import { syncRefundStatuses } from '@/lib/refund-sync'
 import { syncOrderStatusesFromIthink } from '@/lib/ithink-sync'
 import type { ActionResult } from './books'
 
@@ -15,6 +17,9 @@ const STATUS_TIMESTAMP_COLUMN: Record<string, string> = {
 export async function updateOrderStatus(orderId: string, status: string): Promise<ActionResult> {
   const supabase = await createClient()
   const updates: Record<string, unknown> = { order_status: status }
+
+  const { data: current } = await supabase.from('orders').select('payment_status').eq('id', orderId).maybeSingle()
+  if (current?.payment_status?.startsWith('refund')) return { error: 'This order has been refunded, so its status can no longer change.' }
 
   // Stamp the moment this status was first reached, so the fulfillment timeline can show a real
   // time instead of generic text — but never overwrite one that's already recorded (e.g. an admin
@@ -41,6 +46,7 @@ export async function releasePreorder(orderId: string): Promise<ActionResult> {
     .update({ is_preorder: false })
     .eq('id', orderId)
     .eq('is_preorder', true)
+    .neq('order_status', 'cancelled')
     .select('id')
   if (error) return { error: error.message }
   // RLS filters rows a non-admin may not change, so an empty result means nothing was released.
@@ -69,6 +75,8 @@ export async function getAccountOrders() {
   if (!cleanEmail) return []
   // Pull the latest courier status first so the customer sees "Shipped"/"Delivered" without waiting for the admin (throttled).
   await syncOrderStatusesFromIthink({ email: cleanEmail }).catch(() => undefined)
+  // Refund progress is refreshed in the background (throttled) and shows on the next visit.
+  after(() => syncRefundStatuses())
   const admin = createAdminClient()
   const { data, error } = await admin
     .from('orders')
@@ -77,6 +85,72 @@ export async function getAccountOrders() {
     .order('created_at', { ascending: false })
   if (error) return []
   return (data ?? []).filter(await phoneMatcher(auth.user!))
+}
+
+export type DeliveryAddress = { address: string; landmark: string; city: string; state: string; pincode: string }
+
+const cleanText = (value: unknown) => (typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : '')
+
+/** Lets a signed-in customer correct the delivery address of their own order until a shipment exists. */
+export async function updateOrderAddress(
+  orderId: string,
+  input: DeliveryAddress,
+): Promise<{ error: string } | { success: true; address: DeliveryAddress }> {
+  const supabase = await createClient()
+  const { data: auth } = await supabase.auth.getUser()
+  const email = auth.user?.email?.trim().toLowerCase()
+  if (!email) return { error: 'Please log in again to change the address.' }
+  if (typeof orderId !== 'string' || !orderId) return { error: 'Order not found.' }
+
+  const next: DeliveryAddress = {
+    address: cleanText(input?.address),
+    landmark: cleanText(input?.landmark),
+    city: cleanText(input?.city),
+    state: cleanText(input?.state),
+    pincode: cleanText(input?.pincode),
+  }
+  // The courier rejects very short addresses.
+  if (next.address.replace(/ /g, '').length < 10 || next.address.length > 300) {
+    return { error: 'Please enter your full address (house, street and area).' }
+  }
+  if (next.landmark.length > 150) return { error: 'Landmark is too long.' }
+  if (next.city.length < 2 || next.city.length > 80) return { error: 'Please enter your city.' }
+  if (next.state.length < 2 || next.state.length > 80) return { error: 'Please enter your state.' }
+  if (!/^\d{6}$/.test(next.pincode)) return { error: 'Please enter a valid 6-digit pincode.' }
+
+  const admin = createAdminClient()
+  const { data: order } = await admin
+    .from('orders')
+    .select('customer_email,customer_phone')
+    .eq('id', orderId)
+    .maybeSingle()
+  if (!order || (order.customer_email ?? '').toLowerCase() !== email || !(await phoneMatcher(auth.user!))(order)) {
+    return { error: 'Order not found.' }
+  }
+
+  // The conditions sit in the update itself, so a shipment started a moment ago still blocks the change.
+  const { data: changed, error } = await admin
+    .from('orders')
+    .update({
+      shipping_address: next.address,
+      landmark: next.landmark || null,
+      city: next.city,
+      state: next.state,
+      pincode: next.pincode,
+    })
+    .eq('id', orderId)
+    .eq('customer_email', email)
+    .in('order_status', ['pending', 'confirmed'])
+    .in('shipment_status', ['pending', 'failed'])
+    .is('awb_number', null)
+    .select('id')
+  if (error) {
+    console.error('Address update failed', error)
+    return { error: 'Could not save the address. Please try again.' }
+  }
+  if (!changed?.length) return { error: 'This order is already being shipped, so the address can no longer be changed.' }
+  revalidatePath('/admin/orders')
+  return { success: true, address: next }
 }
 
 export async function getInvoiceOrder(orderId: string) {

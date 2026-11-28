@@ -93,20 +93,50 @@ export type PayuTransaction = {
   transaction_amount?: string;
 };
 
-/** Asks PayU what really happened to these transactions (at most 20 per call). */
-export async function verifyPayuTransactions(txnids: string[]): Promise<Record<string, PayuTransaction>> {
+// PayU's merchant API: every command is signed as key|command|var1|salt.
+async function payuCommand(command: string, vars: { var1: string; var2?: string; var3?: string }): Promise<Record<string, unknown>> {
   const { key, salt } = payuConfig();
   const live = new URL(PAYU_PAYMENT_URL).hostname === "secure.payu.in";
-  const command = "verify_payment";
-  const var1 = txnids.join("|");
   const response = await fetch(`https://${live ? "info" : "test"}.payu.in/merchant/postservice.php?form=2`, {
     method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" },
-    body: new URLSearchParams({ key, command, var1, hash: payuHash([key, command, var1, salt]) }),
-    signal: AbortSignal.timeout(10000),
+    body: new URLSearchParams({ key, command, ...vars, hash: payuHash([key, command, vars.var1, salt]) }),
+    signal: AbortSignal.timeout(15000),
   });
-  if (!response.ok) throw new Error(`PayU verify returned HTTP ${response.status}`);
-  const body = (await response.json()) as { transaction_details?: Record<string, PayuTransaction> };
+  if (!response.ok) throw new Error(`PayU ${command} returned HTTP ${response.status}`);
+  return (await response.json()) as Record<string, unknown>;
+}
+
+/** Asks PayU what really happened to these transactions (at most 20 per call). */
+export async function verifyPayuTransactions(txnids: string[]): Promise<Record<string, PayuTransaction>> {
+  const body = await payuCommand("verify_payment", { var1: txnids.join("|") });
   if (!body.transaction_details) throw new Error("PayU verify returned no transaction details");
-  return body.transaction_details;
+  return body.transaction_details as Record<string, PayuTransaction>;
+}
+
+export type PayuRefund = { status: string; amount: number; failed: boolean };
+
+/** Every refund PayU holds for a payment, including ones started from the PayU dashboard. */
+export async function getPayuRefunds(mihpayid: string): Promise<PayuRefund[]> {
+  const body = await payuCommand("check_action_status", { var1: mihpayid, var2: "payuid" });
+  const details = (body.transaction_details as Record<string, unknown> | undefined)?.[mihpayid];
+  // An unknown answer must never read as "no refunds", or the money could be sent twice.
+  if (details === undefined) throw new Error(`PayU refund status unavailable: ${String(body.msg ?? "no details")}`);
+  if (!details || typeof details !== "object") return [];
+  return Object.values(details as Record<string, { action?: string; status?: string; amt?: string }>)
+    .filter((record) => /refund|cancel/i.test(record.action ?? ""))
+    .map((record) => ({
+      status: record.status ?? "unknown",
+      amount: Number(record.amt) || 0,
+      failed: /fail|reject/i.test(record.status ?? ""),
+    }));
+}
+
+/** Asks PayU to return money to the customer. `token` must be new for every attempt (23 characters at most). */
+export async function requestPayuRefund(mihpayid: string, token: string, amount: number): Promise<{ accepted: boolean; message: string }> {
+  const body = await payuCommand("cancel_refund_transaction", { var1: mihpayid, var2: token, var3: amount.toFixed(2) });
+  return {
+    accepted: Number(body.status) === 1 || Number(body.error_code) === 102,
+    message: String(body.msg ?? "No message from PayU"),
+  };
 }

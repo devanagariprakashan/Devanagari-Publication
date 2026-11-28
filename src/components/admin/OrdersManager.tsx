@@ -15,7 +15,6 @@ import {
   Copy,
   Check,
   Phone,
-  MessageCircle,
   MapPin,
   CreditCard,
   Calendar,
@@ -35,6 +34,8 @@ import { downloadCsv } from "@/lib/csv";
 import { BookWiseOrders, bookKey } from "./BookWiseOrders";
 import { FilteredStats } from "./FilteredStats";
 import { VerifyPaymentsButton } from "./VerifyPaymentsButton";
+import { RefundControls } from "./RefundControls";
+import { WhatsAppIcon } from "@/components/icons/WhatsAppIcon";
 import { CreateShipmentButton } from "./CreateShipmentButton";
 import { PreorderHold } from "./PreorderHold";
 import { TrackShipmentButton } from "./TrackShipmentButton";
@@ -64,6 +65,7 @@ export type Order = {
   payment_method: string | null;
   gateway_order_id: string | null;
   payment_id: string | null;
+  refund_status?: string | null;
   shipping_address: string | null;
   landmark: string | null;
   city: string | null;
@@ -451,6 +453,8 @@ export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { or
     setBookFilter("all");
   };
 
+  const failedRefunds = orders.filter((o) => o.refund_status === "failed" && o.payment_status === "paid");
+
   const dateSelect = (
     <div className="flex items-center gap-1.5 rounded-md border border-gray-300 bg-white px-3 py-1.5">
       <Calendar className="h-3.5 w-3.5 text-gray-400" />
@@ -574,6 +578,18 @@ export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { or
           );
         })}
       </div>
+
+      {failedRefunds.length > 0 && (
+        <div role="alert" className="flex items-start gap-2.5 rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800">
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+          <p>
+            <span className="font-semibold">
+              {failedRefunds.length} refund{failedRefunds.length === 1 ? "" : "s"} failed. The money has not gone back to the customer:
+            </span>{" "}
+            <span className="font-mono text-xs">{failedRefunds.map((o) => o.order_number).join(", ")}</span>
+          </p>
+        </div>
+      )}
 
       {/* View switch */}
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -864,7 +880,7 @@ export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { or
                                 title="Message on WhatsApp"
                                 className="rounded p-1 text-emerald-700 hover:bg-emerald-50"
                               >
-                                <MessageCircle className="h-3.5 w-3.5" />
+                                <WhatsAppIcon className="h-4 w-4" />
                               </a>
                             )}
                           </div>
@@ -909,7 +925,24 @@ export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { or
                           ₹{order.total_amount?.toLocaleString("en-IN")}
                         </span>
                         <div>
-                          {isPaid ? (
+                          {order.refund_status === "failed" && order.payment_status === "paid" ? (
+                            <span className="inline-flex items-center gap-1 whitespace-nowrap rounded bg-red-600 px-1.5 py-0.5 text-xs font-semibold text-white">
+                              <AlertCircle className="h-3 w-3" /> Refund Failed
+                            </span>
+                          ) : order.payment_status?.startsWith("refund") ? (
+                            <span
+                              className={`inline-flex items-center gap-1 whitespace-nowrap rounded px-1.5 py-0.5 text-xs font-medium ${
+                                order.refund_status === "completed" ? "bg-emerald-50 text-emerald-700" : "bg-violet-50 text-violet-700"
+                              }`}
+                            >
+                              {order.refund_status === "completed" ? <CheckCircle2 className="h-3 w-3" /> : <Clock className="h-3 w-3" />}
+                              {order.refund_status === "completed"
+                                ? "Refund Completed"
+                                : order.payment_status === "refunded"
+                                  ? "Refund Started"
+                                  : "Refund Check"}
+                            </span>
+                          ) : isPaid ? (
                             <span className="inline-flex items-center gap-1 rounded bg-emerald-50 px-1.5 py-0.5 text-xs font-medium text-emerald-700">
                               <CheckCircle2 className="h-3 w-3" /> Paid
                             </span>
@@ -932,8 +965,10 @@ export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { or
                     {/* Status */}
                     <td className="px-2 py-3 align-top">
                       <InlineOrderStatusSelect
+                        key={`${order.id}-${order.order_status}`}
                         orderId={order.id}
                         currentStatus={order.order_status}
+                        locked={Boolean(order.payment_status?.startsWith("refund"))}
                         onUpdated={(newStatus) => {
                           setOrders((prev) =>
                             prev.map((o) =>
@@ -962,7 +997,9 @@ export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { or
                             <span className="mb-1 block text-xs text-gray-400">
                               {order.shipment_status === "failed" ? "Shipment failed" : "Unfulfilled"}
                             </span>
-                            {order.is_preorder ? (
+                            {order.order_status === "cancelled" ? (
+                              <span className="text-xs font-medium text-rose-600">Do not ship</span>
+                            ) : order.is_preorder ? (
                               <PreorderHold
                                 orderId={order.id}
                                 shipDate={order.expected_ship_date}
@@ -1087,6 +1124,10 @@ export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { or
             );
             setSelectedOrder((prev) => (prev ? { ...prev, order_status: newStatus } : null));
           }}
+          onPaymentChange={(values) => {
+            setOrders((prev) => prev.map((o) => (o.id === selectedOrder.id ? { ...o, ...values } : o)));
+            setSelectedOrder((prev) => (prev ? { ...prev, ...values } : null));
+          }}
           onPreorderReleased={() => {
             setOrders((prev) => prev.map((o) => (o.id === selectedOrder.id ? { ...o, is_preorder: false } : o)));
             setSelectedOrder((prev) => (prev ? { ...prev, is_preorder: false } : null));
@@ -1100,10 +1141,12 @@ export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { or
 function InlineOrderStatusSelect({
   orderId,
   currentStatus,
+  locked = false,
   onUpdated,
 }: {
   orderId: string;
   currentStatus: string;
+  locked?: boolean;
   onUpdated: (newStatus: string) => void;
 }) {
   const [status, setStatus] = useState(currentStatus);
@@ -1114,7 +1157,7 @@ function InlineOrderStatusSelect({
   return (
     <select
       value={status}
-      disabled={isPending}
+      disabled={isPending || locked}
       onChange={(e) => {
         const val = e.target.value;
         setStatus(val);
@@ -1140,11 +1183,13 @@ function OrderDetailsModal({
   order,
   onClose,
   onStatusChange,
+  onPaymentChange,
   onPreorderReleased,
 }: {
   order: Order;
   onClose: () => void;
   onStatusChange: (status: string) => void;
+  onPaymentChange: (values: { order_status: string; payment_status: string; refund_status?: string | null }) => void;
   onPreorderReleased: () => void;
 }) {
   const isExpress = order.shipping_method === "express";
@@ -1287,7 +1332,7 @@ function OrderDetailsModal({
                   rel="noreferrer"
                   className="inline-flex items-center gap-1.5 rounded-md bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-700 hover:bg-emerald-100"
                 >
-                  <MessageCircle className="h-3.5 w-3.5" /> WhatsApp
+                  <WhatsAppIcon className="h-4 w-4" /> WhatsApp
                 </a>
               )}
               {order.customer_phone && (
@@ -1343,6 +1388,7 @@ function OrderDetailsModal({
                 <span className="max-w-[160px] truncate font-mono text-gray-600">{order.payment_id}</span>
               </div>
             )}
+            <RefundControls key={order.id} order={order} onChange={onPaymentChange} />
           </div>
 
           <div className="space-y-2.5 rounded-lg border border-gray-200 p-4">
@@ -1362,7 +1408,9 @@ function OrderDetailsModal({
               </div>
             )}
             <div className="flex flex-wrap gap-2 pt-2">
-              {order.is_preorder ? (
+              {order.order_status === "cancelled" ? (
+                <span className="text-xs font-medium text-rose-600">Order cancelled — do not ship.</span>
+              ) : order.is_preorder ? (
                 <PreorderHold orderId={order.id} shipDate={order.expected_ship_date} onReleased={onPreorderReleased} />
               ) : (
                 <CreateShipmentButton
@@ -1474,8 +1522,10 @@ function OrderDetailsModal({
         {/* Footer */}
         <div className="mt-6 flex items-center justify-between border-t border-gray-100 pt-4">
           <InlineOrderStatusSelect
+            key={`${order.id}-${order.order_status}`}
             orderId={order.id}
             currentStatus={order.order_status}
+            locked={Boolean(order.payment_status?.startsWith("refund"))}
             onUpdated={(s) => onStatusChange(s)}
           />
           <button type="button" onClick={onClose} className={btnSecondary}>

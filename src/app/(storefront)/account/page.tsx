@@ -28,6 +28,7 @@ import { useCartWishlist } from "@/components/providers/CartWishlistProvider";
 import { createClient } from "@/lib/supabase/client";
 import { formatShipDate, getSiteSettings, SITE_DEFAULTS } from "@/lib/site-settings";
 import TrackShipmentInline from "@/components/TrackShipmentInline";
+import DeliveryAddressCard from "@/components/account/DeliveryAddressCard";
 import { getAccountOrders } from "@/actions/orders";
 import { customerLogout, getCustomerSession } from "@/actions/customer-auth";
 
@@ -94,6 +95,7 @@ interface AccountOrder {
     status: string;
     gatewayOrderId: string | null;
     paymentId: string | null;
+    refundStatus: string | null;
   };
   shipment: {
     status: string;
@@ -192,6 +194,7 @@ async function fetchAccountOrders(email: string, standardDeliveryDays: string): 
         status: (order.payment_status as string) ?? "pending",
         gatewayOrderId: (order.gateway_order_id as string | null) ?? null,
         paymentId: (order.payment_id as string | null) ?? null,
+        refundStatus: (order.refund_status as string | null) ?? null,
       },
       shipment: {
         status: (order.shipment_status as string | null) ?? "pending",
@@ -1889,18 +1892,40 @@ function AccountPageContent() {
 
             {/* Delivery + Payment + Shipment info grid */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-6">
-              <div className="p-3.5 rounded-xl border border-gray-100 bg-[#FBFBFC] text-xs space-y-1">
-                <span className="font-bold text-gray-800 block mb-1">Delivery Address</span>
-                <p className="text-gray-600">
-                  {selectedOrder.shipTo.name} ({selectedOrder.shipTo.phone})
-                </p>
-                <p className="text-gray-500">
-                  {selectedOrder.shipTo.street}
-                  {selectedOrder.shipTo.landmark ? `, ${selectedOrder.shipTo.landmark}` : ""}, {selectedOrder.shipTo.city}
-                  {selectedOrder.shipTo.state ? `, ${selectedOrder.shipTo.state}` : ""}
-                  {selectedOrder.shipTo.pincode ? ` - ${selectedOrder.shipTo.pincode}` : ""}
-                </p>
-              </div>
+              <DeliveryAddressCard
+                key={selectedOrder.id}
+                orderId={selectedOrder.id}
+                name={selectedOrder.shipTo.name}
+                phone={selectedOrder.shipTo.phone}
+                address={{
+                  address: selectedOrder.shipTo.street === "—" ? "" : selectedOrder.shipTo.street,
+                  landmark: selectedOrder.shipTo.landmark ?? "",
+                  city: selectedOrder.shipTo.city === "—" ? "" : selectedOrder.shipTo.city,
+                  state: selectedOrder.shipTo.state,
+                  pincode: selectedOrder.shipTo.pincode,
+                }}
+                // Only until a shipment exists; the server enforces the same rule.
+                editable={
+                  ["pending", "confirmed"].includes(selectedOrder.orderStatus) &&
+                  ["pending", "failed"].includes(selectedOrder.shipment.status) &&
+                  !selectedOrder.shipment.awbNumber
+                }
+                onSaved={(saved) => {
+                  const apply = (order: AccountOrder): AccountOrder => ({
+                    ...order,
+                    shipTo: {
+                      ...order.shipTo,
+                      street: saved.address,
+                      landmark: saved.landmark || undefined,
+                      city: saved.city,
+                      state: saved.state,
+                      pincode: saved.pincode,
+                    },
+                  });
+                  setOrders((prev) => prev.map((o) => (o.id === selectedOrder.id ? apply(o) : o)));
+                  setSelectedOrder((prev) => (prev ? apply(prev) : prev));
+                }}
+              />
 
               <div className="p-3.5 rounded-xl border border-gray-100 bg-[#FBFBFC] text-xs space-y-1">
                 <span className="font-bold text-gray-800 block mb-1">Payment</span>
@@ -1908,7 +1933,17 @@ function AccountPageContent() {
                   Method: <span className="font-semibold text-gray-900 capitalize">{selectedOrder.payment.method === "cod" ? "Cash on Delivery" : selectedOrder.payment.method}</span>
                   {selectedOrder.payment.gateway ? ` (${selectedOrder.payment.gateway})` : ""}
                 </p>
-                <p className="text-gray-600">Status: <span className="font-semibold text-gray-900 capitalize">{selectedOrder.payment.status}</span></p>
+                <p className="text-gray-600">Status: <span className="font-semibold text-gray-900 capitalize">{selectedOrder.payment.status.replace("_", " ")}</span></p>
+                {selectedOrder.payment.status === "refunded" && (
+                  <p className="font-semibold text-emerald-700">
+                    {selectedOrder.payment.refundStatus === "completed"
+                      ? "Refund Completed. If you don't see the money yet, your bank may take a few days."
+                      : "Your refund has been started. It usually arrives in 5-7 working days."}
+                  </p>
+                )}
+                {selectedOrder.payment.refundStatus === "failed" && selectedOrder.orderStatus === "cancelled" && (
+                  <p className="font-semibold text-amber-700">Your refund could not be completed yet. Please contact us.</p>
+                )}
                 {selectedOrder.payment.gatewayOrderId && (
                   <p className="text-gray-400 truncate">Txn: {selectedOrder.payment.gatewayOrderId}</p>
                 )}

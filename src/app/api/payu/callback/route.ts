@@ -17,9 +17,11 @@ export async function POST(request: Request) {
     Number(order.total_amount).toFixed(2) === Number(data.amount).toFixed(2) &&
     verifyPayuResponseHash(data),
   );
-  const status = data.status?.toLowerCase() === "success" && valid ? "paid" : "failed";
+  const reported = data.status?.toLowerCase();
+  // "pending" means the bank hasn't answered yet: calling it failed would invite a second payment.
+  const status = valid && reported === "success" ? "paid" : valid && reported === "pending" ? "pending" : "failed";
   // Only a response signed by PayU may change an order; anyone can post to this address.
-  if (orderId && valid) {
+  if (orderId && valid && status !== "pending") {
     await admin.from("orders").update({
       payment_status: status, order_status: status === "paid" ? "confirmed" : "payment_failed",
       payment_id: data.mihpayid || null,
