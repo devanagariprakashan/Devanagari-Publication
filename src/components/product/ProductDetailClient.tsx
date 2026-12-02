@@ -162,6 +162,7 @@ export default function ProductDetailClient({ id }: ProductDetailClientProps) {
   };
 
   const handleAddToCart = () => {
+    if (!book.inStock) return;
     addToCart(
       {
         id: book.id,
@@ -182,6 +183,7 @@ export default function ProductDetailClient({ id }: ProductDetailClientProps) {
   };
 
   const handleBuyNow = () => {
+    if (!book.inStock) return;
     addToCart(
       {
         id: book.id,
@@ -552,7 +554,12 @@ export default function ProductDetailClient({ id }: ProductDetailClientProps) {
                   </p>
                 </div>
 
-                {book.isPreorder && formatShipDate(book.releaseDate) ? (
+                {!book.inStock ? (
+                  <div className="flex items-center gap-2 text-xs font-semibold text-red-600 bg-red-50 px-3 py-1.5 rounded-[5px] border border-red-100 w-fit">
+                    <span className="relative inline-flex rounded-[5px] h-2.5 w-2.5 bg-red-500"></span>
+                    <span>Out of Stock</span>
+                  </div>
+                ) : book.isPreorder && formatShipDate(book.releaseDate) ? (
                   <div className="flex items-center gap-2 text-xs font-semibold text-amber-700 bg-amber-50 px-3 py-1.5 rounded-[5px] border border-amber-200 w-fit">
                     <span className="relative inline-flex rounded-[5px] h-2.5 w-2.5 bg-amber-500"></span>
                     <span>Pre-order · Ships from {formatShipDate(book.releaseDate)}</span>
@@ -597,7 +604,8 @@ export default function ProductDetailClient({ id }: ProductDetailClientProps) {
                   <button
                     type="button"
                     onClick={book.isPreorder ? handleBuyNow : handleAddToCart}
-                    className="flex-1 py-3 sm:py-3.5 px-3 sm:px-4 rounded-[5px] bg-[#C61821] hover:bg-[#8F0E15] text-white font-bold text-xs sm:text-sm flex items-center justify-center gap-1.5 sm:gap-2 shadow-md shadow-red-600/15 active:scale-[0.98] transition-all cursor-pointer text-center"
+                    disabled={!book.inStock}
+                    className="flex-1 py-3 sm:py-3.5 px-3 sm:px-4 rounded-[5px] bg-[#C61821] hover:bg-[#8F0E15] text-white font-bold text-xs sm:text-sm flex items-center justify-center gap-1.5 sm:gap-2 shadow-md shadow-red-600/15 active:scale-[0.98] transition-all cursor-pointer text-center disabled:opacity-50 disabled:cursor-not-allowed disabled:active:scale-100 disabled:hover:bg-[#C61821]"
                   >
                     <ShoppingCart size={16} className="shrink-0" />
                     <span className="truncate">{book.isPreorder ? "Pre-order Now" : isCarted ? "Add More" : "Add to Cart"}</span>
@@ -606,7 +614,8 @@ export default function ProductDetailClient({ id }: ProductDetailClientProps) {
                   <button
                     type="button"
                     onClick={book.isPreorder ? handleAddToCart : handleBuyNow}
-                    className="flex-1 py-3 sm:py-3.5 px-3 sm:px-4 rounded-[5px] bg-white hover:bg-stone-100 border border-stone-300 text-stone-800 font-bold text-xs sm:text-sm flex items-center justify-center gap-1.5 sm:gap-2 active:scale-[0.98] transition-all cursor-pointer text-center"
+                    disabled={!book.inStock}
+                    className="flex-1 py-3 sm:py-3.5 px-3 sm:px-4 rounded-[5px] bg-white hover:bg-stone-100 border border-stone-300 text-stone-800 font-bold text-xs sm:text-sm flex items-center justify-center gap-1.5 sm:gap-2 active:scale-[0.98] transition-all cursor-pointer text-center disabled:opacity-50 disabled:cursor-not-allowed disabled:active:scale-100 disabled:hover:bg-white"
                   >
                     <Zap size={16} className="text-stone-700 shrink-0" />
                     <span className="truncate">{book.isPreorder ? (isCarted ? "Add More" : "Add to Cart") : "Buy Now"}</span>
@@ -1068,8 +1077,8 @@ export default function ProductDetailClient({ id }: ProductDetailClientProps) {
               </span>
             )}
           </div>
-          <span className="text-[10px] text-emerald-600 font-medium block">
-            ● In Stock
+          <span className={`text-[10px] font-medium block ${book.inStock ? "text-emerald-600" : "text-red-600"}`}>
+            ● {book.inStock ? "In Stock" : "Out of Stock"}
           </span>
         </div>
 
@@ -1077,7 +1086,8 @@ export default function ProductDetailClient({ id }: ProductDetailClientProps) {
           <button
             type="button"
             onClick={handleAddToCart}
-            className="py-2 px-3 sm:py-2.5 sm:px-3.5 rounded-[5px] bg-stone-100 hover:bg-stone-200 text-stone-800 font-bold text-xs flex items-center gap-1.5 transition-colors cursor-pointer"
+            disabled={!book.inStock}
+            className="py-2 px-3 sm:py-2.5 sm:px-3.5 rounded-[5px] bg-stone-100 hover:bg-stone-200 text-stone-800 font-bold text-xs flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
           >
             <ShoppingCart size={15} />
             <span>Add</span>
@@ -1086,7 +1096,8 @@ export default function ProductDetailClient({ id }: ProductDetailClientProps) {
           <button
             type="button"
             onClick={handleBuyNow}
-            className="py-2 px-4 sm:py-2.5 sm:px-5 rounded-[5px] bg-[#C61821] hover:bg-[#8F0E15] text-white font-bold text-xs flex items-center gap-1.5 shadow-sm active:scale-95 transition-all cursor-pointer"
+            disabled={!book.inStock}
+            className="py-2 px-4 sm:py-2.5 sm:px-5 rounded-[5px] bg-[#C61821] hover:bg-[#8F0E15] text-white font-bold text-xs flex items-center gap-1.5 shadow-sm active:scale-95 transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed disabled:active:scale-100"
           >
             <Zap size={15} />
             <span>Buy Now</span>

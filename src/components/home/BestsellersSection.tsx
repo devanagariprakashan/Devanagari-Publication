@@ -31,6 +31,7 @@ export interface BestsellerBook {
   badge?: string;
   image: string;
   edition?: string;
+  inStock?: boolean;
 }
 
 export const BESTSELLER_BOOKS: BestsellerBook[] = [
@@ -245,10 +246,12 @@ export default function BestsellersSection({
     author: book.author,
     badge: book.badge,
     image: book.image,
+    inStock: book.inStock,
   });
 
   const handleCartClick = (book: BestsellerBook, e: React.MouseEvent) => {
     e.stopPropagation();
+    if (book.inStock === false) return;
     const bData = convertToBookData(book);
     setAddedIds((prev) => [...prev, book.id]);
     setTimeout(() => {
@@ -267,6 +270,7 @@ export default function BestsellersSection({
         originalPrice: book.originalPrice,
         image: book.image,
         edition: book.edition,
+        inStock: book.inStock,
       });
     }
   };
@@ -467,15 +471,16 @@ export default function BestsellersSection({
 
                         {/* Save Tag */}
                         <span className="text-[10px] sm:text-[11px] font-bold text-[#C61821] block -mt-0.5">
-                          {book.discountPercent}% OFF
+                          {book.inStock === false ? "Out of Stock" : `${book.discountPercent}% OFF`}
                         </span>
                       </div>
 
                       {/* Cart Action Button */}
                       <button
                         onClick={(e) => handleCartClick(book, e)}
-                        aria-label="Add to cart"
-                        className={`w-9 h-9 sm:w-10 sm:h-10 rounded-full flex items-center justify-center shadow-md transition-all duration-200 cursor-pointer ${
+                        aria-label={book.inStock === false ? "Out of stock" : "Add to cart"}
+                        disabled={book.inStock === false}
+                        className={`w-9 h-9 sm:w-10 sm:h-10 rounded-full flex items-center justify-center shadow-md transition-all duration-200 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:scale-100 disabled:active:scale-100 ${
                           isAdded
                             ? "bg-green-600 text-white scale-105 shadow-green-600/30"
                             : "bg-[#C61821] hover:bg-[#A8131B] text-white shadow-red-600/25 hover:scale-110 active:scale-95"

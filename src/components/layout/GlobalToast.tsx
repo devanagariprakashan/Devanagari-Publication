@@ -62,7 +62,7 @@ export default function GlobalToast() {
             </span>
           </div>
 
-          <p className="text-xs sm:text-[13px] font-medium text-gray-200 line-clamp-1 mt-0.5">
+          <p className="text-xs sm:text-[13px] font-medium text-gray-200 line-clamp-2 mt-0.5">
             {toast.message}
           </p>
 

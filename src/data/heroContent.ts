@@ -46,6 +46,8 @@ export interface BookData {
   description?: string;
   highlights?: string[];
   isbn?: string;
+  /** false = admin marked this book out of stock; undefined is treated as in stock. */
+  inStock?: boolean;
 }
 
 export const HERO_BOOKS: BookData[] = [

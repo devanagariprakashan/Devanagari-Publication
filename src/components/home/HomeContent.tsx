@@ -133,6 +133,7 @@ export default function HomeContent({
       image: book.image || "/images/books/image-2.png",
       edition: book.edition,
       coverType: book.coverType,
+      inStock: book.inStock,
     });
   };
 

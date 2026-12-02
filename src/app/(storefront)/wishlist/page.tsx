@@ -23,7 +23,8 @@ import {
   Flame,
   Truck,
 } from "lucide-react";
-import { ALL_BOOKS } from "@/data/booksData";
+import { ALL_BOOKS, type BookItem } from "@/data/booksData";
+import { fetchCatalogBooks } from "@/lib/catalog";
 import BookModal from "@/components/home/BookModal";
 import { BookData } from "@/components/home/HeroBook3D";
 import { useCartWishlist } from "@/components/providers/CartWishlistProvider";
@@ -54,6 +55,12 @@ export default function WishlistPage() {
   const [isClearModalOpen, setIsClearModalOpen] = useState(false);
   const [copiedShareLink, setCopiedShareLink] = useState(false);
   const [siteSettings, setSiteSettings] = useState(SITE_DEFAULTS);
+  // Live catalog from the database — ALL_BOOKS is static demo data and always says inStock: true.
+  const [liveBooks, setLiveBooks] = useState<BookItem[]>([]);
+
+  useEffect(() => {
+    fetchCatalogBooks().then(setLiveBooks).catch(() => {});
+  }, []);
 
   useEffect(() => {
     getSiteSettings().then(setSiteSettings);
@@ -62,7 +69,9 @@ export default function WishlistPage() {
   // Merge wishlist items with catalog books for full specifications
   const enrichedWishlist = useMemo(() => {
     return wishlist.map((item) => {
-      const catalogBook = ALL_BOOKS.find((b) => b.id === item.id);
+      const catalogBook =
+        liveBooks.find((b) => String(b.id) === String(item.id)) ??
+        ALL_BOOKS.find((b) => b.id === item.id);
       return {
         ...item,
         catalog: catalogBook,
@@ -87,7 +96,7 @@ export default function WishlistPage() {
         pages: catalogBook?.pages || 420,
       };
     });
-  }, [wishlist]);
+  }, [wishlist, liveBooks]);
 
   // Unique categories in the current wishlist
   const availableCategories = useMemo(() => {
@@ -164,7 +173,9 @@ export default function WishlistPage() {
 
   // Handle move all to cart
   const handleMoveAllToCart = () => {
-    filteredWishlist.forEach((item) => {
+    const available = filteredWishlist.filter((item) => item.inStock);
+    if (available.length === 0) return;
+    available.forEach((item) => {
       addToCart(
         {
           id: item.id,
@@ -509,7 +520,7 @@ export default function WishlistPage() {
                           <span>{item.rating}</span>
                           <span className="text-gray-400 font-normal">({item.reviewsCount})</span>
                           <span className="text-gray-300 ml-auto">•</span>
-                          <span className="text-emerald-600 font-semibold text-[9px] sm:text-[11px]">In Stock</span>
+                          <span className={`${item.inStock ? "text-emerald-600" : "text-red-600"} font-semibold text-[9px] sm:text-[11px]`}>{item.inStock ? "In Stock" : "Out of Stock"}</span>
                         </div>
                       </div>
 
@@ -544,10 +555,11 @@ export default function WishlistPage() {
                             <button
                               type="button"
                               onClick={() => moveToCart(item.id)}
-                              className="flex-1 py-2 px-2 sm:py-2.5 sm:px-3 rounded-[5px] bg-[#C61821] hover:bg-[#8F0E15] text-white text-[10px] sm:text-xs font-bold shadow-xs hover:shadow-md flex items-center justify-center gap-1 sm:gap-1.5 transition-all active:scale-95 cursor-pointer"
+                              disabled={!item.inStock}
+                              className="flex-1 py-2 px-2 sm:py-2.5 sm:px-3 rounded-[5px] bg-[#C61821] hover:bg-[#8F0E15] text-white text-[10px] sm:text-xs font-bold shadow-xs hover:shadow-md flex items-center justify-center gap-1 sm:gap-1.5 transition-all active:scale-95 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed disabled:active:scale-100"
                             >
                               <ShoppingCart className="w-3.5 h-3.5 shrink-0" />
-                              <span className="truncate">Move to Cart</span>
+                              <span className="truncate">{item.inStock ? "Move to Cart" : "Out of Stock"}</span>
                             </button>
                           )}
                         </div>
@@ -632,9 +644,9 @@ export default function WishlistPage() {
                               <span className="text-gray-400 font-normal">({item.reviewsCount} reviews)</span>
                             </div>
                             <span className="text-gray-300">•</span>
-                            <span className="text-emerald-600 font-semibold flex items-center gap-1">
-                              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                              In Stock
+                            <span className={`${item.inStock ? "text-emerald-600" : "text-red-600"} font-semibold flex items-center gap-1`}>
+                              <span className={`w-1.5 h-1.5 rounded-full ${item.inStock ? "bg-emerald-500 animate-pulse" : "bg-red-500"}`} />
+                              {item.inStock ? "In Stock" : "Out of Stock"}
                             </span>
                           </div>
                         </div>
@@ -688,10 +700,11 @@ export default function WishlistPage() {
                             <button
                               type="button"
                               onClick={() => moveToCart(item.id)}
-                              className="px-4 py-2.5 rounded-[5px] bg-[#C61821] hover:bg-[#8F0E15] text-white text-xs font-bold shadow-xs hover:shadow-md flex items-center gap-1.5 transition-all active:scale-95 cursor-pointer whitespace-nowrap"
+                              disabled={!item.inStock}
+                              className="px-4 py-2.5 rounded-[5px] bg-[#C61821] hover:bg-[#8F0E15] text-white text-xs font-bold shadow-xs hover:shadow-md flex items-center gap-1.5 transition-all active:scale-95 cursor-pointer whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed disabled:active:scale-100"
                             >
                               <ShoppingCart className="w-3.5 h-3.5" />
-                              <span>Move to Cart</span>
+                              <span>{item.inStock ? "Move to Cart" : "Out of Stock"}</span>
                             </button>
                           )}
                         </div>

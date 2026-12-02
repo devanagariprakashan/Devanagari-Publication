@@ -8,6 +8,7 @@ import React, {
   useCallback,
   useMemo,
 } from "react";
+import { createClient } from "@/lib/supabase/client";
 
 export interface CartItem {
   id: number | string;
@@ -70,6 +71,8 @@ interface CartWishlistContextType {
       image?: string;
       edition?: string;
       coverType?: string;
+      /** Pass false for an out-of-stock book; it will not be added to the cart. */
+      inStock?: boolean;
     },
     quantity?: number,
     openDrawer?: boolean
@@ -276,10 +279,19 @@ export function CartWishlistProvider({
         image?: string;
         edition?: string;
         coverType?: string;
+        inStock?: boolean;
       },
       quantity: number = 1,
       openDrawer: boolean = false
     ) => {
+      if (item.inStock === false) {
+        showToast({
+          type: "info",
+          title: "Out of Stock",
+          message: item.title,
+        });
+        return;
+      }
       setCart((prev) => {
         const existingIndex = prev.findIndex((p) => p.id === item.id);
         if (existingIndex > -1) {
@@ -482,14 +494,27 @@ export function CartWishlistProvider({
   );
 
   const moveToCart = useCallback(
-    (id: number | string) => {
+    async (id: number | string) => {
       const item = wishlist.find((w) => w.id === id);
-      if (item) {
-        addToCart(item, 1, false);
-        removeFromWishlist(id);
+      if (!item) return;
+      // Wishlist entries are stored in the browser and don't know the current stock, so ask the DB.
+      try {
+        const { data } = await createClient().from("books").select("in_stock").eq("id", id).maybeSingle();
+        if (data && data.in_stock === false) {
+          showToast({
+            type: "info",
+            title: "Out of Stock",
+            message: item.title,
+          });
+          return;
+        }
+      } catch {
+        // If the check fails, fall through — checkout re-validates stock server-side.
       }
+      addToCart(item, 1, false);
+      removeFromWishlist(id);
     },
-    [wishlist, addToCart, removeFromWishlist]
+    [wishlist, addToCart, removeFromWishlist, showToast]
   );
 
   const contextValue = useMemo(

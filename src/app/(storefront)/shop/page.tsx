@@ -192,6 +192,7 @@ function ShopContent() {
       originalPrice: book.originalPrice,
       image: book.image,
       edition: book.edition,
+      inStock: book.inStock,
     });
   };
 
@@ -1021,13 +1022,18 @@ function ShopContent() {
                           <button
                             type="button"
                             onClick={() => handleAddToCart(book)}
-                            className={`w-full sm:w-auto sm:ml-auto justify-center px-2.5 py-2 sm:px-3 rounded-xl text-[11px] sm:text-xs font-bold flex items-center gap-1 sm:gap-1.5 shrink-0 transition-all active:scale-95 cursor-pointer ${
-                              isCarted
+                            disabled={!book.inStock}
+                            className={`w-full sm:w-auto sm:ml-auto justify-center px-2.5 py-2 sm:px-3 rounded-xl text-[11px] sm:text-xs font-bold flex items-center gap-1 sm:gap-1.5 shrink-0 transition-all active:scale-95 cursor-pointer disabled:cursor-not-allowed disabled:active:scale-100 ${
+                              !book.inStock
+                                ? "bg-gray-100 text-red-600 border border-red-100"
+                                : isCarted
                                 ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
                                 : "bg-[#C61821] hover:bg-[#8F0E15] text-white shadow-xs"
                             }`}
                           >
-                            {isCarted ? (
+                            {!book.inStock ? (
+                              <span>Out of Stock</span>
+                            ) : isCarted ? (
                               <>
                                 <Check className="w-3.5 h-3.5" />
                                 <span>In Cart</span>
@@ -1162,13 +1168,16 @@ function ShopContent() {
                           <button
                             type="button"
                             onClick={() => handleAddToCart(book)}
-                            className={`w-full py-2 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all ${
+                            disabled={!book.inStock}
+                            className={`w-full py-2 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-all disabled:opacity-50 disabled:cursor-not-allowed ${
                               isCarted
                                 ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
                                 : "bg-[#C61821] hover:bg-[#8F0E15] text-white shadow-xs"
                             }`}
                           >
-                            {isCarted ? (
+                            {!book.inStock ? (
+                              <span>Out of Stock</span>
+                            ) : isCarted ? (
                               <>
                                 <Check className="w-3.5 h-3.5" />
                                 <span>In Cart</span>

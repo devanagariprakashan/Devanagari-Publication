@@ -64,6 +64,7 @@ function toHeroBook(b: BookRow, ratingMap: Map<string, RatingSummary>, index: nu
     badge: b.badge ?? undefined,
     author: b.author ?? undefined,
     image: b.image_url ?? undefined,
+    inStock: b.in_stock ?? true,
   };
 }
 
@@ -85,6 +86,7 @@ function toBestseller(b: BookRow, ratingMap: Map<string, RatingSummary>): Bestse
     badge: b.badge ?? undefined,
     image: b.image_url ?? "/images/books/image-2.png",
     edition: b.edition ?? undefined,
+    inStock: b.in_stock ?? true,
   };
 }
 
@@ -106,6 +108,7 @@ function toHandpicked(b: BookRow, ratingMap: Map<string, RatingSummary>): Handpi
     badge: b.badge ?? undefined,
     image: b.image_url ?? "/images/books/image-2.png",
     edition: b.edition ?? undefined,
+    inStock: b.in_stock ?? true,
   };
 }
 

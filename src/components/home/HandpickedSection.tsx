@@ -32,6 +32,7 @@ export interface HandpickedBook {
   badge?: string;
   image: string;
   edition?: string;
+  inStock?: boolean;
 }
 
 export const HANDPICKED_BOOKS: HandpickedBook[] = [
@@ -218,10 +219,12 @@ export default function HandpickedSection({
     author: book.author,
     badge: book.badge,
     image: book.image,
+    inStock: book.inStock,
   });
 
   const handleCartClick = (book: HandpickedBook, e: React.MouseEvent) => {
     e.stopPropagation();
+    if (book.inStock === false) return;
     const bData = convertToBookData(book);
     setAddedIds((prev) => [...prev, book.id]);
     setTimeout(() => {
@@ -240,6 +243,7 @@ export default function HandpickedSection({
         originalPrice: book.originalPrice,
         image: book.image,
         edition: book.edition,
+        inStock: book.inStock,
       });
     }
   };
@@ -461,15 +465,16 @@ export default function HandpickedSection({
 
                       {/* Save Tag */}
                       <span className="text-[9.5px] sm:text-[10.5px] font-bold text-[#C61821] block -mt-0.5">
-                        Save {book.discountPercent}%
+                        {book.inStock === false ? "Out of Stock" : `Save ${book.discountPercent}%`}
                       </span>
                     </div>
 
                     {/* Cart Button */}
                     <button
                       onClick={(e) => handleCartClick(book, e)}
-                      aria-label="Add to cart"
-                      className={`w-8 h-8 sm:w-9 sm:h-9 rounded-full flex items-center justify-center shadow-md transition-all duration-200 cursor-pointer ${
+                      aria-label={book.inStock === false ? "Out of stock" : "Add to cart"}
+                      disabled={book.inStock === false}
+                      className={`w-8 h-8 sm:w-9 sm:h-9 rounded-full flex items-center justify-center shadow-md transition-all duration-200 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:scale-100 disabled:active:scale-100 ${
                         isAdded
                           ? "bg-green-600 text-white scale-105 shadow-green-600/30"
                           : "bg-[#C61821] hover:bg-[#A8131B] text-white shadow-red-600/25 hover:scale-110 active:scale-95"

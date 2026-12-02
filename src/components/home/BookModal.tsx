@@ -55,6 +55,7 @@ export default function BookModal({
         image: book.image,
         edition: book.edition,
         coverType: book.coverType,
+        inStock: book.inStock,
       });
     }
   };
@@ -75,11 +76,12 @@ export default function BookModal({
           image: book.image,
           edition: book.edition,
           coverType: book.coverType,
+          inStock: book.inStock,
         },
         1,
         true
       );
-      onClose();
+      if (book.inStock !== false) onClose();
     }
   };
 
