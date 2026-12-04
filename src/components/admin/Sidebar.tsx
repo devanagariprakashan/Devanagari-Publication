@@ -20,6 +20,7 @@ import {
   Sparkles,
   LayoutTemplate,
   Users,
+  Mail,
   LogOut,
   X,
 } from "lucide-react";
@@ -35,6 +36,7 @@ const navSections: { title?: string; items: NavItem[] }[] = [
     items: [
       { href: "/admin/orders", label: "Orders", icon: ShoppingCart },
       { href: "/admin/customers", label: "Customers", icon: UserRound },
+      { href: "/admin/notices", label: "Student Notices", icon: Mail },
       { href: "/admin/books", label: "Books", icon: BookOpen },
       { href: "/admin/categories", label: "Categories", icon: Folder },
       { href: "/admin/authors", label: "Authors", icon: PenTool },

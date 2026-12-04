@@ -145,7 +145,7 @@ export function OrderDetailsButton({ order }: { order: Order }) {
                   <p className="text-xs text-red-600">Error: {order.shipment_error}</p>
                 )}
                 <div className="mt-3 flex flex-wrap gap-2">
-                  <CreateShipmentButton orderId={order.id} shipmentStatus={order.shipment_status} />
+                  <CreateShipmentButton order={order} />
                   {order.awb_number && <TrackShipmentButton awb={order.awb_number} />}
                 </div>
               </div>

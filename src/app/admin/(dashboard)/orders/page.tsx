@@ -4,6 +4,7 @@ import { createClient } from "@/lib/supabase/server";
 import { reconcilePayments } from "@/lib/payu-reconcile";
 import { syncRefundStatuses } from "@/lib/refund-sync";
 import { syncOrderStatusesFromIthink } from "@/lib/ithink-sync";
+import { fetchParcels, withParcels } from "@/lib/parcels";
 import { OrdersManager } from "@/components/admin/OrdersManager";
 import type { Order } from "@/components/admin/OrdersManager";
 
@@ -28,7 +29,11 @@ async function fetchAllOrders(): Promise<Order[]> {
     for (const order of (data ?? []) as Order[]) orders.set(order.id, order);
     if ((data?.length ?? 0) < BATCH_SIZE) break;
   }
-  return [...orders.values()];
+  const parcels = await fetchParcels(supabase).catch((error) => {
+    console.error(error);
+    return [];
+  });
+  return withParcels([...orders.values()], parcels);
 }
 
 export default async function OrdersPage({ searchParams }: { searchParams: Promise<{ q?: string }> }) {

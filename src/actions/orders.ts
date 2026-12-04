@@ -5,6 +5,7 @@ import { revalidatePath } from 'next/cache'
 import { after } from 'next/server'
 import { syncRefundStatuses } from '@/lib/refund-sync'
 import { syncOrderStatusesFromIthink } from '@/lib/ithink-sync'
+import { fetchParcels, withParcels } from '@/lib/parcels'
 import type { ActionResult } from './books'
 
 const STATUS_TIMESTAMP_COLUMN: Record<string, string> = {
@@ -84,7 +85,13 @@ export async function getAccountOrders() {
     .eq('customer_email', cleanEmail)
     .order('created_at', { ascending: false })
   if (error) return []
-  return (data ?? []).filter(await phoneMatcher(auth.user!))
+  const mine = (data ?? []).filter(await phoneMatcher(auth.user!))
+  // Parcels are only looked up for the orders this customer may see.
+  const parcels = await fetchParcels(admin, mine.map((order) => order.id as string)).catch((parcelError) => {
+    console.error(parcelError)
+    return []
+  })
+  return withParcels(mine as ((typeof mine)[number] & { id: string })[], parcels)
 }
 
 export type DeliveryAddress = { address: string; landmark: string; city: string; state: string; pincode: string }

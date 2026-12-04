@@ -6,7 +6,7 @@ import { trackShipmentAction } from "@/actions/shipments";
 import ShipmentTimeline from "@/components/ShipmentTimeline";
 import type { ShipmentTracking } from "@/lib/ithink";
 
-export default function TrackShipmentInline({ awb, variant = "link" }: { awb: string; variant?: "link" | "button" }) {
+export default function TrackShipmentInline({ awb, variant = "link", label }: { awb: string; variant?: "link" | "button"; label?: string }) {
   const [open, setOpen] = useState(false);
   const [pending, startTransition] = useTransition();
   const [tracking, setTracking] = useState<ShipmentTracking | null>(null);
@@ -35,7 +35,7 @@ export default function TrackShipmentInline({ awb, variant = "link" }: { awb: st
         }
       >
         <Route className="w-3.5 h-3.5" />
-        {variant === "button" ? "Track Order" : "Track on iThink Logistics"}
+        {label ?? (variant === "button" ? "Track Order" : "Track on iThink Logistics")}
       </button>
 
       {open && (

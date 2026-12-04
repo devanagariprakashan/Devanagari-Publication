@@ -1,4 +1,5 @@
 import { createAdminClient } from "@/lib/supabase/admin";
+import { fetchParcels, type Parcel } from "@/lib/parcels";
 
 // Keeps orders.order_status in step with iThink Logistics' live tracking.
 // Orders only move forward (confirmed -> shipped -> delivered); a cancelled shipment never cancels the order.
@@ -37,6 +38,29 @@ async function fetchTracking(awbs: string[]): Promise<Record<string, ScanRow>> {
   return json.data && typeof json.data === "object" ? json.data : {};
 }
 
+// When the courier picked the parcel up and, if it arrived, when.
+function timesFrom(entry: ScanRow) {
+  const scans = Array.isArray(entry.scan_details) ? (entry.scan_details as ScanRow[]) : [];
+  const picked = scans.find((s) => /pick/.test(`${s.status} ${s.status_code}`.toLowerCase()));
+  const last = (entry.last_scan_details ?? {}) as ScanRow;
+  return {
+    shippedAt: toIso(picked?.status_date_time) ?? toIso(last.status_date_time) ?? new Date().toISOString(),
+    deliveredAt: toIso(last.status_date_time) ?? new Date().toISOString(),
+  };
+}
+
+async function trackAll(awbs: string[]): Promise<Record<string, ScanRow>> {
+  const tracking: Record<string, ScanRow> = {};
+  for (let i = 0; i < awbs.length; i += BATCH_SIZE) {
+    try {
+      Object.assign(tracking, await fetchTracking(awbs.slice(i, i + BATCH_SIZE)));
+    } catch {
+      // iThink unreachable for this batch — try again on the next sync
+    }
+  }
+  return tracking;
+}
+
 export type SyncResult = { checked: number; updated: number; skipped?: boolean };
 
 /** Pulls live status for every order that has an AWB and isn't finished, and updates the ones that moved. */
@@ -51,40 +75,73 @@ export async function syncOrderStatusesFromIthink({
   const admin = createAdminClient();
   let query = admin
     .from("orders")
-    .select("id, awb_number, order_status, created_at, confirmed_at, shipped_at, delivered_at")
+    .select("id, awb_number, shipment_status, order_status, created_at, confirmed_at, shipped_at, delivered_at")
     .not("awb_number", "is", null)
     .not("order_status", "in", "(delivered,cancelled,payment_failed)");
   if (email) query = query.eq("customer_email", email.toLowerCase());
   const { data: orders, error } = await query;
   if (error || !orders?.length) return { checked: 0, updated: 0 };
 
-  let updated = 0;
-  for (let i = 0; i < orders.length; i += BATCH_SIZE) {
-    const batch = orders.slice(i, i + BATCH_SIZE);
-    let tracking: Record<string, ScanRow> = {};
-    try {
-      tracking = await fetchTracking(batch.map((o) => o.awb_number as string));
-    } catch {
-      continue; // iThink unreachable for this batch — try again on the next sync
-    }
+  // Orders sent in parcels are judged on all of them. If parcels can't be read, nothing is changed: going by the
+  // first AWB alone could mark a half-sent order as delivered.
+  let parcels: Parcel[];
+  try {
+    parcels = await fetchParcels(admin, orders.map((o) => o.id as string));
+  } catch (parcelError) {
+    console.error("iThink status sync skipped", parcelError);
+    return { checked: 0, updated: 0 };
+  }
+  const byOrder = new Map<string, Parcel[]>();
+  for (const parcel of parcels) byOrder.set(parcel.order_id, [...(byOrder.get(parcel.order_id) ?? []), parcel]);
 
-    for (const order of batch) {
+  const tracking = await trackAll(
+    orders.flatMap((order) => {
+      const own = byOrder.get(order.id as string);
+      return own ? own.filter((p) => p.delivery_status !== "delivered").map((p) => p.awb_number) : [order.awb_number as string];
+    }),
+  );
+
+  let updated = 0;
+  for (const order of orders) {
+    const own = byOrder.get(order.id as string);
+    let next: "shipped" | "delivered" | null = null;
+    let shippedAt: string | null = null;
+    let deliveredAt: string | null = null;
+
+    if (!own) {
       const entry = tracking[order.awb_number as string];
       if (!entry) continue;
-      const next = statusFrom(String(entry.current_status ?? ""));
-      if (!next || next === order.order_status) continue;
-
-      const scans = Array.isArray(entry.scan_details) ? (entry.scan_details as ScanRow[]) : [];
-      const picked = scans.find((s) => /pick/.test(`${s.status} ${s.status_code}`.toLowerCase()));
-      const last = (entry.last_scan_details ?? {}) as ScanRow;
-      const patch: Record<string, unknown> = { order_status: next };
-      if (!order.confirmed_at) patch.confirmed_at = order.created_at;
-      if (!order.shipped_at) patch.shipped_at = toIso(picked?.status_date_time) ?? toIso(last.status_date_time) ?? new Date().toISOString();
-      if (next === "delivered" && !order.delivered_at) patch.delivered_at = toIso(last.status_date_time) ?? new Date().toISOString();
-
-      const { error: updateError } = await admin.from("orders").update(patch).eq("id", order.id);
-      if (!updateError) updated++;
+      next = statusFrom(String(entry.current_status ?? ""));
+      ({ shippedAt, deliveredAt } = timesFrom(entry));
+    } else {
+      for (const parcel of own) {
+        const entry = tracking[parcel.awb_number];
+        const status = entry ? statusFrom(String(entry.current_status ?? "")) : null;
+        if (!entry || !status || status === parcel.delivery_status) continue;
+        const times = timesFrom(entry);
+        const patch = {
+          delivery_status: status,
+          shipped_at: parcel.shipped_at ?? times.shippedAt,
+          delivered_at: status === "delivered" ? times.deliveredAt : parcel.delivered_at,
+        };
+        const { error: parcelError } = await admin.from("shipments").update(patch).eq("id", parcel.id);
+        if (!parcelError) Object.assign(parcel, patch);
+      }
+      const moved = own.filter((p) => p.delivery_status !== "booked");
+      if (!moved.length) continue;
+      next = order.shipment_status === "created" && own.every((p) => p.delivery_status === "delivered") ? "delivered" : "shipped";
+      shippedAt = moved.map((p) => p.shipped_at).filter(Boolean).sort()[0] ?? new Date().toISOString();
+      deliveredAt = moved.map((p) => p.delivered_at).filter(Boolean).sort().at(-1) ?? new Date().toISOString();
     }
+    if (!next || next === order.order_status) continue;
+
+    const patch: Record<string, unknown> = { order_status: next };
+    if (!order.confirmed_at) patch.confirmed_at = order.created_at;
+    if (!order.shipped_at) patch.shipped_at = shippedAt;
+    if (next === "delivered" && !order.delivered_at) patch.delivered_at = deliveredAt;
+
+    const { error: updateError } = await admin.from("orders").update(patch).eq("id", order.id);
+    if (!updateError) updated++;
   }
   return { checked: orders.length, updated };
 }

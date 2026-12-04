@@ -1,13 +1,14 @@
 import { createAdminClient } from "@/lib/supabase/admin";
+import { fetchParcels, parcelCodAmount, remainingQuantities, resolveSelection, selectionValue, withParcels } from "@/lib/parcels";
 
 type Order = {
   id: string; order_number: string; customer_name: string | null; customer_email: string | null;
   customer_phone: string | null; total_amount: number; payment_method: string | null;
   shipping_address: string | null; landmark: string | null; city: string | null;
   state: string | null; pincode: string | null; shipment_status: string | null; is_preorder: boolean | null;
-  shipping_charge: number | null; order_status: string;
+  shipping_charge: number | null; order_status: string; awb_number: string | null;
 };
-type OrderItem = { product_name: string; product_sku: string | null; quantity: number; unit_price: number };
+type OrderItem = { id: string; product_name: string; product_sku: string | null; quantity: number; unit_price: number };
 
 function getConfig() {
   const accessToken = process.env.ITHINK_ACCESS_TOKEN?.trim();
@@ -81,13 +82,15 @@ export interface ShipmentOverrides {
   weight?: string;
   courier?: string;
   serviceType?: string;
+  /** Order item id -> copies to put in this parcel. Left out: everything not yet shipped. */
+  items?: unknown;
 }
 
 export async function createIthinkShipment(orderId: string, overrides: ShipmentOverrides = {}) {
   const config = getConfig();
   if (!config) return { status: "not_configured" as const };
   const admin = createAdminClient();
-  const columns = "id,order_number,customer_name,customer_email,customer_phone,total_amount,payment_method,shipping_address,landmark,city,state,pincode,shipment_status,shipping_charge,is_preorder,order_status";
+  const columns = "id,order_number,customer_name,customer_email,customer_phone,total_amount,payment_method,shipping_address,landmark,city,state,pincode,shipment_status,shipping_charge,is_preorder,order_status,awb_number";
   const { data: current, error: orderError } = await admin.from("orders")
     .select(columns).eq("id", orderId).maybeSingle<Order>();
   if (orderError) throw orderError;
@@ -100,31 +103,46 @@ export async function createIthinkShipment(orderId: string, overrides: ShipmentO
   // The shipment uses the row returned by this claim: customers can't edit the address once it is "processing",
   // so this is the final address.
   const { data: order, error: claimError } = await admin.from("orders")
-    .update({ shipment_status: "processing", shipment_error: null }).eq("id", orderId).in("shipment_status", ["pending", "failed"])
+    .update({ shipment_status: "processing", shipment_error: null }).eq("id", orderId).in("shipment_status", ["pending", "failed", "partial"])
     .neq("order_status", "cancelled")
     .select(columns).maybeSingle<Order>();
   if (claimError) throw claimError;
   if (!order) return { status: "already_processing" as const };
-  const { data: items, error: itemsError } = await admin.from("order_items")
-    .select("product_name,product_sku,quantity,unit_price").eq("order_id", orderId);
-  if (itemsError) throw itemsError;
-  const orderItems = (items || []) as OrderItem[];
-  if (!orderItems.length) throw new Error("Order has no items for iThink shipment");
-
-  // iThink validates total_amount as merchandise value only (products + shipping) — it must exclude the COD handling fee,
-  // which is instead collected via cod_amount below. Sending the order's grand total here triggers "Invalid order total Amount".
-  const merchandiseTotal = orderItems.reduce((sum, item) => sum + item.unit_price * item.quantity, 0) + Number(order.shipping_charge ?? 0);
-
-  const shipment = {
-    waybill: "", order: order.order_number, sub_order: "", order_date: formatDate(), total_amount: merchandiseTotal.toFixed(2),
-    name: order.customer_name || "Customer", company_name: "", add: order.shipping_address || "", add2: order.landmark || "", add3: "",
-    pin: order.pincode || "", city: order.city || "", state: order.state || "", country: "India", phone: order.customer_phone || "", alt_phone: "",
-    email: order.customer_email || "", products: orderItems.map((item, idx) => ({ product_name: asciiSafeName(item.product_name, `Book (SKU: ${item.product_sku || `item-${idx + 1}`})`), product_sku: item.product_sku || item.product_name.slice(0, 40), product_quantity: String(item.quantity), product_price: Number(item.unit_price).toFixed(2), product_tax_rate: "", product_hsn_code: "", product_discount: "0" })),
-    shipment_length: overrides.length || "10", shipment_width: overrides.width || "10", shipment_height: overrides.height || "10", weight: overrides.weight || "0.5", shipping_charges: Number(order.shipping_charge ?? 0).toFixed(2), giftwrap_charges: "0", transaction_charges: "0", total_discount: "0", first_attemp_discount: "0",
-    cod_amount: order.payment_method === "cod" ? Number(order.total_amount).toFixed(2) : "0", payment_mode: order.payment_method === "cod" ? "COD" : "Prepaid", reseller_name: "", eway_bill_number: "", gst_number: "", return_address_id: config.pickupAddressId,
-    is_billing_same_as_shipping: "yes",
-  };
+  // A failed attempt must not forget parcels that already went out.
+  const fallbackStatus = current.shipment_status === "partial" ? "partial" : "failed";
+  let waybill: string | null = null;
   try {
+    const { data: items, error: itemsError } = await admin.from("order_items")
+      .select("id,product_name,product_sku,quantity,unit_price").eq("order_id", orderId);
+    if (itemsError) throw itemsError;
+    const allItems = (items || []) as OrderItem[];
+    if (!allItems.length) throw new Error("Order has no items for iThink shipment");
+
+    const [withSent] = withParcels([{ id: orderId, awb_number: order.awb_number, order_items: allItems }], await fetchParcels(admin, [orderId]));
+    const selection = resolveSelection(withSent, overrides.items);
+    const left = remainingQuantities(withSent);
+    const complete = allItems.every((item) => (selection[item.id] ?? 0) === left[item.id]);
+    const seq = Math.max(0, ...withSent.shipments.map((parcel) => parcel.seq)) + 1;
+    const orderItems = allItems.filter((item) => selection[item.id]).map((item) => ({ ...item, quantity: selection[item.id] }));
+    // Shipping was charged once per order, so it is declared on the first parcel only.
+    const shippingCharge = seq === 1 ? Number(order.shipping_charge ?? 0) : 0;
+    const codAmount = order.payment_method === "cod" ? parcelCodAmount(withSent, Number(order.total_amount), selection) : 0;
+    // iThink needs a different order number for every parcel; a whole order keeps its own.
+    const reference = seq === 1 && complete ? order.order_number : `${order.order_number}-${seq}`;
+
+    // iThink validates total_amount as merchandise value only (products + shipping) — it must exclude the COD handling fee,
+    // which is instead collected via cod_amount below. Sending the order's grand total here triggers "Invalid order total Amount".
+    const merchandiseTotal = selectionValue(allItems, selection) + shippingCharge;
+
+    const shipment = {
+      waybill: "", order: reference, sub_order: "", order_date: formatDate(), total_amount: merchandiseTotal.toFixed(2),
+      name: order.customer_name || "Customer", company_name: "", add: order.shipping_address || "", add2: order.landmark || "", add3: "",
+      pin: order.pincode || "", city: order.city || "", state: order.state || "", country: "India", phone: order.customer_phone || "", alt_phone: "",
+      email: order.customer_email || "", products: orderItems.map((item, idx) => ({ product_name: asciiSafeName(item.product_name, `Book (SKU: ${item.product_sku || `item-${idx + 1}`})`), product_sku: item.product_sku || item.product_name.slice(0, 40), product_quantity: String(item.quantity), product_price: Number(item.unit_price).toFixed(2), product_tax_rate: "", product_hsn_code: "", product_discount: "0" })),
+      shipment_length: overrides.length || "10", shipment_width: overrides.width || "10", shipment_height: overrides.height || "10", weight: overrides.weight || "0.5", shipping_charges: shippingCharge.toFixed(2), giftwrap_charges: "0", transaction_charges: "0", total_discount: "0", first_attemp_discount: "0",
+      cod_amount: order.payment_method === "cod" ? codAmount.toFixed(2) : "0", payment_mode: order.payment_method === "cod" ? "COD" : "Prepaid", reseller_name: "", eway_bill_number: "", gst_number: "", return_address_id: config.pickupAddressId,
+      is_billing_same_as_shipping: "yes",
+    };
     // s_type ("surface" | "air") is iThink's own top-level field for the courier's service tier — not per-shipment.
     // Defaults to "surface" (cheaper, standard) unless the admin picked a specific rate quote with a different service type.
     // logistics forces a specific courier (e.g. "delhivery"); omitted, iThink auto-picks per the account's Courier Priority settings.
@@ -145,14 +163,22 @@ export async function createIthinkShipment(orderId: string, overrides: ShipmentO
       const remark = (firstShipmentResult as Record<string, unknown>).remark;
       throw new Error(typeof remark === "string" ? remark : "iThink rejected this shipment");
     }
-    const waybill = extractWaybill(result);
+    waybill = extractWaybill(result);
     if (!waybill) throw new Error(`iThink accepted the request but returned no waybill number. Raw response: ${JSON.stringify(result).slice(0, 500)}`);
-    const { error: updateError } = await admin.from("orders").update({ shipment_status: "created", shipment_id: order.order_number, awb_number: waybill, shipment_response: result }).eq("id", orderId);
-    if (updateError) throw updateError;
-    return { status: "created" as const, waybill };
+    const { error: parcelError } = await admin.from("shipments").insert({
+      id: crypto.randomUUID(), order_id: orderId, seq, awb_number: waybill, courier: overrides.courier || null, cod_amount: codAmount, response: result,
+      items: orderItems.map((item) => ({ order_item_id: item.id, name: item.product_name, quantity: item.quantity })),
+    });
+    if (parcelError) throw new Error(parcelError.message);
+    // orders.awb_number keeps the first parcel's AWB, which the rest of the site uses to mean "dispatch has begun".
+    const { error: updateError } = await admin.from("orders").update({ shipment_status: complete ? "created" : "partial", shipment_id: order.order_number, awb_number: order.awb_number ?? waybill, shipment_response: result, shipment_error: null }).eq("id", orderId);
+    if (updateError) throw new Error(updateError.message);
+    return { status: "created" as const, waybill, complete };
   } catch (error) {
-    const message = error instanceof Error ? error.message : "iThink shipment creation failed";
-    await admin.from("orders").update({ shipment_status: "failed", shipment_error: message }).eq("id", orderId);
+    const reason = error instanceof Error ? error.message : "iThink shipment creation failed";
+    // The courier may already have booked the parcel: say so, or a retry would book it twice.
+    const message = waybill ? `Courier booked AWB ${waybill} but it could not be saved. Cancel it in iThink before retrying. (${reason})` : reason;
+    await admin.from("orders").update({ shipment_status: fallbackStatus, shipment_error: message }).eq("id", orderId);
     console.error("iThink shipment creation failed", { orderId, message });
     return { status: "failed" as const, error: message };
   }

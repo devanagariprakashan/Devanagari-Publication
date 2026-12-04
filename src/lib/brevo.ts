@@ -17,24 +17,31 @@ let creditsOkUntil = 0
  * so the remaining credits have to be checked first. If the check itself fails, sending is attempted.
  */
 export async function hasEmailCredits(): Promise<boolean> {
+  if (Date.now() < creditsOkUntil) return true
+  const left = await emailCreditsLeft()
+  if (left === null) return true
+  // Remember the answer briefly only while there is plenty left.
+  if (left > 50) creditsOkUntil = Date.now() + 60 * 1000
+  return left > 0
+}
+
+/** Emails that can still be sent today, or null when Brevo does not say. */
+export async function emailCreditsLeft(): Promise<number | null> {
   const apiKey = process.env.BREVO_API_KEY
-  if (!apiKey || Date.now() < creditsOkUntil) return true
+  if (!apiKey) return null
   try {
     const res = await fetch('https://api.brevo.com/v3/account', {
       headers: { 'api-key': apiKey, accept: 'application/json' },
       cache: 'no-store',
       signal: AbortSignal.timeout(8000),
     })
-    if (!res.ok) return true
+    if (!res.ok) return null
     const data = (await res.json()) as { plan?: { type?: string; credits?: number; creditsType?: string }[] }
     const limits = (data.plan ?? []).filter((plan) => plan.creditsType === 'sendLimit' && plan.type !== 'sms')
-    if (!limits.length) return true
-    const left = Math.max(...limits.map((plan) => plan.credits ?? 0))
-    // Remember the answer briefly only while there is plenty left.
-    if (left > 50) creditsOkUntil = Date.now() + 60 * 1000
-    return left > 0
+    if (!limits.length) return null
+    return Math.max(...limits.map((plan) => plan.credits ?? 0))
   } catch {
-    return true
+    return null
   }
 }
 

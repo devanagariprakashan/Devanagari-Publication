@@ -2,6 +2,8 @@
 import { formatShipDate } from '@/lib/site-settings'
 
 const BRAND = '#C61821'
+// public/devanagari_logo.jpeg, hosted so that mail apps can load it.
+const LOGO = 'https://res.cloudinary.com/jjwu4hio/image/upload/v1796382786/devanagari/brand/email-logo.jpg'
 
 export function escapeHtml(value: unknown) {
   return String(value ?? '')
@@ -19,7 +21,12 @@ function layout(title: string, body: string) {
   <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#f5f5f4;padding:24px 12px;">
     <tr><td align="center">
       <table role="presentation" width="560" cellspacing="0" cellpadding="0" style="max-width:560px;width:100%;background:#ffffff;border-radius:12px;overflow:hidden;border:1px solid #e7e5e4;">
-        <tr><td style="background:${BRAND};padding:18px 28px;color:#ffffff;font-size:18px;font-weight:bold;">Devanagari Publications</td></tr>
+        <tr><td style="background:${BRAND};padding:14px 28px;">
+          <table role="presentation" cellspacing="0" cellpadding="0"><tr>
+            <td style="background:#ffffff;border-radius:8px;padding:5px 7px;line-height:0;"><img src="${LOGO}" width="40" height="47" alt="" style="display:block;border:0;"></td>
+            <td style="padding-left:14px;color:#ffffff;font-size:18px;font-weight:bold;">Devanagari Publications</td>
+          </tr></table>
+        </td></tr>
         <tr><td style="padding:28px;">
           <h1 style="margin:0 0 16px;font-size:20px;color:#1c1917;">${escapeHtml(title)}</h1>
           ${body}
@@ -50,6 +57,19 @@ export function otpEmail(code: string, purpose: 'signup' | 'reset', name?: strin
   )
   const text = `${signup ? 'Your verification code' : 'Your password reset code'} is ${code}. It is valid for 10 minutes. If you didn't request it, ignore this email.`
   return { subject, html, text }
+}
+
+/** A message an admin writes to students waiting for a book. All of it is escaped: no HTML gets through. */
+export function bookNoticeEmail(notice: { name: string | null; bookTitle: string; subject: string; message: string }) {
+  const greeting = `नमस्ते ${notice.name?.split(' ')[0] || 'विद्यार्थी'},`
+  const paragraph = (text: string) =>
+    `<p style="margin:0 0 14px;font-size:14px;line-height:1.7;color:#44403c;">${escapeHtml(text).replace(/\n/g, '<br>')}</p>`
+  const html = layout(
+    notice.subject,
+    [paragraph(greeting), ...notice.message.replace(/\r/g, '').split(/\n{2,}/).map(paragraph)].join(''),
+  )
+  const text = `${greeting}\n\n${notice.message}\n\nDevanagari Publications`
+  return { subject: notice.subject, html, text }
 }
 
 export type OrderEmailData = {

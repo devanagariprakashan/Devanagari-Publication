@@ -4,6 +4,7 @@ import { useState, useTransition, useMemo } from "react";
 import { Truck, X, Search, Check, CheckCircle2, AlertCircle, Clock, Box } from "lucide-react";
 import { createShipmentAction, checkRatesAction } from "@/actions/shipments";
 import type { CourierRate } from "@/lib/ithink";
+import { hasUnshipped, parcelCodAmount, remainingQuantities, type ShippableOrder } from "@/lib/parcels";
 import { btnPrimary, btnSecondary } from "./ui";
 
 const PRESETS = [
@@ -33,14 +34,32 @@ function getCourierBrand(name: string) {
 }
 
 export function CreateShipmentButton({
-  orderId,
-  shipmentStatus,
+  order,
   isExpress = false,
 }: {
-  orderId: string;
-  shipmentStatus: string | null;
+  order: ShippableOrder & {
+    id: string;
+    shipment_status: string | null;
+    payment_method: string | null;
+    total_amount: number;
+  };
   isExpress?: boolean;
 }) {
+  const orderId = order.id;
+  const shipmentStatus = order.shipment_status;
+  const items = order.order_items ?? [];
+  const left = remainingQuantities(order);
+  // Copies of each book going into this parcel; anything not touched means "all that is left".
+  const [picked, setPicked] = useState<Record<string, number>>({});
+  const selection: Record<string, number> = {};
+  for (const item of items) {
+    const count = Math.min(picked[item.id] ?? left[item.id], left[item.id]);
+    if (count > 0) selection[item.id] = count;
+  }
+  const selectedCopies = Object.values(selection).reduce((sum, n) => sum + n, 0);
+  const waitingCopies = Object.values(left).reduce((sum, n) => sum + n, 0) - selectedCopies;
+  const isPartlySent = Boolean(order.shipments?.length);
+
   const [open, setOpen] = useState(false);
   const [pending, startTransition] = useTransition();
   const [ratesPending, startRatesTransition] = useTransition();
@@ -93,6 +112,7 @@ export function CreateShipmentButton({
     fd.set("weight", dims.weight);
     fd.set("courier", selectedRate?.courier.toLowerCase() ?? "");
     fd.set("serviceType", selectedRate?.serviceType ?? "");
+    fd.set("items", JSON.stringify(selection));
     return fd;
   };
 
@@ -127,14 +147,27 @@ export function CreateShipmentButton({
       if ("error" in result) {
         setMessage({ error: result.error });
       } else {
-        setMessage({ success: `Shipment created — AWB ${result.waybill ?? "assigned"}.` });
+        setMessage({
+          success: `Shipment created — AWB ${result.waybill ?? "assigned"}.${result.complete ? "" : " The other books can be sent later."}`,
+        });
+        setPicked({});
+        setRates(null);
+        setSelectedIndex(null);
         setTimeout(() => setOpen(false), 1600);
       }
     });
   };
 
+  // Rates depend on what is in the parcel, so a changed choice needs a fresh check.
+  const pickCopies = (itemId: string, count: number) => {
+    setPicked((current) => ({ ...current, [itemId]: count }));
+    setRates(null);
+    setSelectedIndex(null);
+    setMessage(null);
+  };
+
   // After every hook, so the hook count never changes between renders.
-  if (shipmentStatus === "created") return null;
+  if (shipmentStatus === "created" || !hasUnshipped(order)) return null;
 
   return (
     <>
@@ -145,11 +178,12 @@ export function CreateShipmentButton({
           setMessage(null);
           setRates(null);
           setSelectedIndex(null);
+          setPicked({});
         }}
         className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-md bg-brand-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-brand-700"
       >
         <Truck className="h-3.5 w-3.5" />
-        <span>{shipmentStatus === "failed" ? "Retry Shipment" : "Create Shipment"}</span>
+        <span>{isPartlySent ? "Ship Remaining" : shipmentStatus === "failed" ? "Retry Shipment" : "Create Shipment"}</span>
       </button>
 
       {open && (
@@ -202,6 +236,55 @@ export function CreateShipmentButton({
                   <span>{message.success}</span>
                 </div>
               )}
+
+              {/* Which books go in this parcel */}
+              <div className="space-y-2 rounded-md border border-gray-200 p-4">
+                <span className="block text-xs font-semibold text-gray-700">Books in this parcel</span>
+                {items
+                  .filter((item) => left[item.id] > 0)
+                  .map((item) => {
+                    const count = selection[item.id] ?? 0;
+                    return (
+                      <div key={item.id} className="flex items-center justify-between gap-3">
+                        <label className="flex min-w-0 cursor-pointer items-center gap-2 text-xs text-gray-800">
+                          <input
+                            type="checkbox"
+                            checked={count > 0}
+                            onChange={(e) => pickCopies(item.id, e.target.checked ? left[item.id] : 0)}
+                            className="h-4 w-4 shrink-0 accent-brand-600"
+                          />
+                          <span className="truncate">{item.product_name}</span>
+                        </label>
+                        {left[item.id] > 1 ? (
+                          <select
+                            value={count}
+                            onChange={(e) => pickCopies(item.id, Number(e.target.value))}
+                            aria-label={`Copies of ${item.product_name}`}
+                            className="shrink-0 rounded-md border border-gray-300 bg-white px-2 py-1 text-xs"
+                          >
+                            {Array.from({ length: left[item.id] + 1 }, (_, n) => (
+                              <option key={n} value={n}>
+                                {n} of {left[item.id]}
+                              </option>
+                            ))}
+                          </select>
+                        ) : (
+                          <span className="shrink-0 text-xs text-gray-500">1 copy</span>
+                        )}
+                      </div>
+                    );
+                  })}
+                <p className="border-t border-gray-100 pt-2 text-[11px] text-gray-500">
+                  {selectedCopies === 0
+                    ? "Choose at least one book."
+                    : `Sending ${selectedCopies} cop${selectedCopies === 1 ? "y" : "ies"} now${waitingCopies > 0 ? `, ${waitingCopies} left for later` : ""}. Set the weight and size for this parcel only.`}
+                </p>
+                {order.payment_method === "cod" && selectedCopies > 0 && (
+                  <p className="text-xs font-semibold text-amber-700">
+                    Cash to collect with this parcel: ₹{parcelCodAmount(order, Number(order.total_amount), selection)} (order total ₹{order.total_amount})
+                  </p>
+                )}
+              </div>
 
               {/* Package dimensions */}
               <div className="space-y-3 rounded-md border border-gray-200 bg-gray-50 p-4">
@@ -304,7 +387,7 @@ export function CreateShipmentButton({
               <button
                 type="button"
                 onClick={handleCheckRates}
-                disabled={ratesPending}
+                disabled={ratesPending || selectedCopies === 0}
                 className="flex w-full items-center justify-center gap-2 rounded-md border border-dashed border-gray-300 bg-gray-50 py-2.5 text-xs font-medium text-gray-700 transition hover:border-brand-400 hover:text-brand-700 disabled:opacity-60"
               >
                 <Search className={`h-4 w-4 ${ratesPending ? "animate-spin" : ""}`} />
@@ -453,7 +536,7 @@ export function CreateShipmentButton({
                 <button
                   type="button"
                   onClick={handleSubmit}
-                  disabled={pending}
+                  disabled={pending || selectedCopies === 0}
                   className={btnPrimary}
                 >
                   <Truck className="mr-2 h-4 w-4" />

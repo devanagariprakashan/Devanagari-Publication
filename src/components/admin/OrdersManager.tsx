@@ -38,6 +38,8 @@ import { RefundControls } from "./RefundControls";
 import { getPaymentReason } from "@/actions/payments";
 import { WhatsAppIcon } from "@/components/icons/WhatsAppIcon";
 import { CreateShipmentButton } from "./CreateShipmentButton";
+import { ParcelList } from "./ParcelList";
+import { hasUnshipped, orderAwbs, type Parcel } from "@/lib/parcels";
 import { PreorderHold } from "./PreorderHold";
 import { TrackShipmentButton } from "./TrackShipmentButton";
 import { DeleteButton } from "./DeleteButton";
@@ -89,6 +91,7 @@ export type Order = {
   shipped_at: string | null;
   delivered_at: string | null;
   order_items: OrderItem[];
+  shipments?: Parcel[];
 };
 
 const STATUS_CONFIG: Record<
@@ -142,7 +145,7 @@ const STATUS_CONFIG: Record<
 function needsPriorityDispatch(order: Order): boolean {
   return (
     order.shipping_method === "express" &&
-    !order.awb_number &&
+    hasUnshipped(order) &&
     order.order_status !== "cancelled" &&
     order.order_status !== "delivered"
   );
@@ -210,6 +213,8 @@ export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { or
 
   useEffect(() => {
     setOrders(initialOrders);
+    // Keeps an open order up to date, e.g. right after a parcel is created.
+    setSelectedOrder((prev) => (prev ? (initialOrders.find((o) => o.id === prev.id) ?? prev) : null));
   }, [initialOrders]);
 
   const handleCopy = (text: string, id: string) => {
@@ -323,7 +328,7 @@ export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { or
           const matchCustName = order.customer_name?.toLowerCase().includes(q);
           const matchCustEmail = order.customer_email?.toLowerCase().includes(q);
           const matchCustPhone = order.customer_phone?.toLowerCase().includes(q);
-          const matchAwb = order.awb_number?.toLowerCase().includes(q);
+          const matchAwb = orderAwbs(order).some((awb) => awb.toLowerCase().includes(q));
           const matchCity = order.city?.toLowerCase().includes(q);
           const matchItems = order.order_items?.some((i) =>
             i.product_name?.toLowerCase().includes(q)
@@ -432,7 +437,7 @@ export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { or
       o.payment_status,
       o.order_status,
       o.shipment_status,
-      o.awb_number,
+      orderAwbs(o).join("; "),
     ]);
 
     downloadCsv(`Devanagari_Orders_${new Date().toISOString().split("T")[0]}.csv`, headers, rows);
@@ -983,7 +988,9 @@ export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { or
                     {/* Shipment */}
                     <td className="px-2 py-3 align-top">
                       <div className="space-y-1.5">
-                        {order.awb_number ? (
+                        {order.shipments?.length ? (
+                          <ParcelList order={order} compact />
+                        ) : order.awb_number ? (
                           <div>
                             <div className="flex items-center gap-1 font-mono text-xs font-semibold text-indigo-700">
                               <Truck className="h-3 w-3" />
@@ -994,29 +1001,25 @@ export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { or
                             </div>
                           </div>
                         ) : (
-                          <div>
-                            <span className="mb-1 block text-xs text-gray-400">
-                              {order.shipment_status === "failed" ? "Shipment failed" : "Unfulfilled"}
-                            </span>
-                            {order.order_status === "cancelled" ? (
-                              <span className="text-xs font-medium text-rose-600">Do not ship</span>
-                            ) : order.is_preorder ? (
-                              <PreorderHold
-                                orderId={order.id}
-                                shipDate={order.expected_ship_date}
-                                onReleased={() =>
-                                  setOrders((prev) => prev.map((o) => (o.id === order.id ? { ...o, is_preorder: false } : o)))
-                                }
-                              />
-                            ) : (
-                              <CreateShipmentButton
-                                orderId={order.id}
-                                shipmentStatus={order.shipment_status}
-                                isExpress={isExpress}
-                              />
-                            )}
-                          </div>
+                          <span className="block text-xs text-gray-400">
+                            {order.shipment_status === "failed" ? "Shipment failed" : "Unfulfilled"}
+                          </span>
                         )}
+                        {/* Kept in one place so the dialog stays open while the list above changes. */}
+                        {hasUnshipped(order) &&
+                          (order.order_status === "cancelled" ? (
+                            <span className="block text-xs font-medium text-rose-600">Do not ship</span>
+                          ) : order.is_preorder ? (
+                            <PreorderHold
+                              orderId={order.id}
+                              shipDate={order.expected_ship_date}
+                              onReleased={() =>
+                                setOrders((prev) => prev.map((o) => (o.id === order.id ? { ...o, is_preorder: false } : o)))
+                              }
+                            />
+                          ) : (
+                            <CreateShipmentButton order={order} isExpress={isExpress} />
+                          ))}
                       </div>
                     </td>
 
@@ -1422,10 +1425,14 @@ function OrderDetailsModal({
             <div className="flex items-center justify-between text-xs">
               <span className="text-gray-500">Status</span>
               <span className="font-medium capitalize text-gray-900">
-                {order.shipment_status ?? "Unfulfilled"}
+                {order.shipment_status === "partial" ? "Partially shipped" : (order.shipment_status ?? "Unfulfilled")}
               </span>
             </div>
-            {order.awb_number && (
+            {order.shipments?.length ? <ParcelList order={order} /> : null}
+            {order.shipment_status === "partial" && order.shipment_error && (
+              <p className="text-xs text-red-600">Last attempt failed: {order.shipment_error}</p>
+            )}
+            {!order.shipments?.length && order.awb_number && (
               <div className="flex items-center justify-between text-xs">
                 <span className="text-gray-500">AWB Number</span>
                 <span className="font-mono font-medium text-gray-900">{order.awb_number}</span>
@@ -1437,13 +1444,9 @@ function OrderDetailsModal({
               ) : order.is_preorder ? (
                 <PreorderHold orderId={order.id} shipDate={order.expected_ship_date} onReleased={onPreorderReleased} />
               ) : (
-                <CreateShipmentButton
-                  orderId={order.id}
-                  shipmentStatus={order.shipment_status}
-                  isExpress={isExpress}
-                />
+                <CreateShipmentButton order={order} isExpress={isExpress} />
               )}
-              {order.awb_number && <TrackShipmentButton awb={order.awb_number} />}
+              {!order.shipments?.length && order.awb_number && <TrackShipmentButton awb={order.awb_number} />}
             </div>
           </div>
         </div>

@@ -28,6 +28,8 @@ import { useCartWishlist } from "@/components/providers/CartWishlistProvider";
 import { createClient } from "@/lib/supabase/client";
 import { formatShipDate, getSiteSettings, SITE_DEFAULTS } from "@/lib/site-settings";
 import TrackShipmentInline from "@/components/TrackShipmentInline";
+import CustomerParcels from "@/components/account/CustomerParcels";
+import { orderAwbs, remainingQuantities, type Parcel } from "@/lib/parcels";
 import DeliveryAddressCard from "@/components/account/DeliveryAddressCard";
 import { getAccountOrders } from "@/actions/orders";
 import { customerLogout, getCustomerSession } from "@/actions/customer-auth";
@@ -101,7 +103,9 @@ interface AccountOrder {
     status: string;
     method: "express" | "standard";
     awbNumber: string | null;
-    error: string | null;
+    parcels: Parcel[];
+    /** Books not sent yet, only for an order that has been partly sent. */
+    waiting: { name: string; quantity: number }[];
   };
   pricing: {
     hasBreakdown: boolean;
@@ -165,7 +169,7 @@ async function fetchAccountOrders(email: string, standardDeliveryDays: string): 
       author: first?.books?.author ?? "Devanagari Publications",
       itemsCount: items.reduce((sum, item) => sum + item.quantity, 0),
       items,
-      trackingNumber: (order.awb_number as string | null) ?? "Not yet assigned",
+      trackingNumber: orderAwbs({ awb_number: order.awb_number as string | null, shipments: order.shipments }).join(", ") || "Not yet assigned",
       courier: order.shipment_id ? "iThink Logistics" : "Not yet dispatched",
       confirmedAt: (order.confirmed_at as string | null) ?? null,
       shippedAt: (order.shipped_at as string | null) ?? null,
@@ -200,7 +204,12 @@ async function fetchAccountOrders(email: string, standardDeliveryDays: string): 
         status: (order.shipment_status as string | null) ?? "pending",
         method: (order.shipping_method as string) === "express" ? "express" : "standard",
         awbNumber: (order.awb_number as string | null) ?? null,
-        error: (order.shipment_error as string | null) ?? null,
+        parcels: order.shipments,
+        waiting: (() => {
+          if (!order.shipments.length || order.order_status === "cancelled") return [];
+          const left = remainingQuantities({ awb_number: order.awb_number as string | null, shipments: order.shipments, order_items: rawItems });
+          return rawItems.filter((item) => left[item.id] > 0).map((item) => ({ name: item.product_name, quantity: left[item.id] }));
+        })(),
       },
       pricing: {
         hasBreakdown: order.subtotal_amount != null,
@@ -1134,9 +1143,16 @@ function AccountPageContent() {
                           </div>
 
                           <div className="flex flex-wrap items-center gap-2.5">
-                            {order.shipment.awbNumber && (
-                              <TrackShipmentInline awb={order.shipment.awbNumber} variant="button" />
+                            {order.shipment.waiting.length > 0 && (
+                              <span className="rounded-full bg-amber-50 px-3 py-1 text-xs font-semibold text-amber-700">
+                                Partially shipped
+                              </span>
                             )}
+                            {order.shipment.parcels.length > 1 || order.shipment.waiting.length > 0
+                              ? order.shipment.parcels.map((parcel, index) => (
+                                  <TrackShipmentInline key={parcel.id} awb={parcel.awb_number} variant="button" label={`Track Parcel ${index + 1}`} />
+                                ))
+                              : order.shipment.awbNumber && <TrackShipmentInline awb={order.shipment.awbNumber} variant="button" />}
                             <button
                               type="button"
                               onClick={() => setSelectedOrder(order)}
@@ -1847,7 +1863,7 @@ function AccountPageContent() {
                       done: isConfirmed,
                     },
                     {
-                      step: "Dispatched via " + selectedOrder.courier,
+                      step: (selectedOrder.shipment.waiting.length ? "Partially dispatched via " : "Dispatched via ") + selectedOrder.courier,
                       date: isShipped
                         ? `${selectedOrder.shippedAt ? fmt(selectedOrder.shippedAt) : "Dispatched"} · AWB: ${selectedOrder.trackingNumber}`
                         : `AWB: ${selectedOrder.trackingNumber}`,
@@ -1967,27 +1983,34 @@ function AccountPageContent() {
                     Shipment
                   </span>
                   <span className="rounded-full bg-[#C61821] px-2.5 py-0.5 text-[11px] font-semibold capitalize text-white">
-                    {selectedOrder.shipment.status}
+                    {selectedOrder.shipment.status === "partial" ? "Partially shipped" : selectedOrder.shipment.status}
                   </span>
                 </div>
                 <p className="text-gray-600">
                   Delivery type: <span className="font-semibold text-gray-900 capitalize">{selectedOrder.shipment.method}</span>
                 </p>
-                <p className="text-gray-600">
-                  AWB:{" "}
-                  {selectedOrder.shipment.awbNumber ? (
-                    <span className="rounded-md bg-white px-2 py-0.5 font-mono text-[13px] font-bold tracking-wide text-gray-900 ring-1 ring-gray-200">
-                      {selectedOrder.shipment.awbNumber}
-                    </span>
-                  ) : (
-                    "Not yet assigned"
-                  )}
-                </p>
-                {selectedOrder.shipment.error && (
-                  <p className="text-red-600">Error: {selectedOrder.shipment.error}</p>
-                )}
-                {selectedOrder.shipment.awbNumber && (
-                  <TrackShipmentInline awb={selectedOrder.shipment.awbNumber} />
+                {selectedOrder.shipment.parcels.length ? (
+                  <CustomerParcels
+                    parcels={selectedOrder.shipment.parcels}
+                    waiting={selectedOrder.shipment.waiting}
+                    isCod={selectedOrder.payment.method === "cod"}
+                  />
+                ) : (
+                  <>
+                    <p className="text-gray-600">
+                      AWB:{" "}
+                      {selectedOrder.shipment.awbNumber ? (
+                        <span className="rounded-md bg-white px-2 py-0.5 font-mono text-[13px] font-bold tracking-wide text-gray-900 ring-1 ring-gray-200">
+                          {selectedOrder.shipment.awbNumber}
+                        </span>
+                      ) : (
+                        "Not yet assigned"
+                      )}
+                    </p>
+                    {selectedOrder.shipment.awbNumber && (
+                      <TrackShipmentInline awb={selectedOrder.shipment.awbNumber} />
+                    )}
+                  </>
                 )}
               </div>
             </div>
