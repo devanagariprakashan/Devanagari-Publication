@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useMemo, useEffect } from "react";
+import React, { useState, useMemo, useEffect, useRef } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -142,6 +142,21 @@ export default function ProductDetailClient({ id }: ProductDetailClientProps) {
     );
     return [...primary, ...fallback].slice(0, 4);
   }, [activeBooks, book]);
+
+  // Keep the selected thumbnail visible. Scrolls only the strip, never the page.
+  const thumbListRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const list = thumbListRef.current;
+    const thumb = list?.children[activeImageIndex] as HTMLElement | undefined;
+    if (!list || !thumb) return;
+    const listBox = list.getBoundingClientRect();
+    const thumbBox = thumb.getBoundingClientRect();
+    list.scrollBy({
+      top: thumbBox.top - listBox.top - (listBox.height - thumbBox.height) / 2,
+      left: thumbBox.left - listBox.left - (listBox.width - thumbBox.width) / 2,
+      behavior: "smooth",
+    });
+  }, [activeImageIndex]);
 
   const handlePrevImage = () => {
     setActiveImageIndex((prev) => (prev > 0 ? prev - 1 : galleryItems.length - 1));
@@ -344,7 +359,10 @@ export default function ProductDetailClient({ id }: ProductDetailClientProps) {
           {/* ---------------------------------------------------------- */}
           <div className="lg:col-span-5 flex flex-col-reverse md:flex-row gap-3 sm:gap-4">
             {/* Thumbnails vertical bar on desktop, horizontal on mobile with Top & Bottom arrows */}
-            <div className="flex md:flex-col items-center gap-1.5 sm:gap-2 shrink-0 w-full md:w-auto">
+            {/* On desktop the column is taken out of flow (absolute inner box) so many thumbnails
+                scroll instead of stretching the main image box. */}
+            <div className="relative shrink-0 w-full md:w-[88px]">
+            <div className="flex md:flex-col items-center gap-1.5 sm:gap-2 md:absolute md:inset-0">
               {/* Top / Prev Arrow */}
               <button
                 type="button"
@@ -357,7 +375,10 @@ export default function ProductDetailClient({ id }: ProductDetailClientProps) {
               </button>
 
               {/* Thumbnails list */}
-              <div className="flex md:flex-col gap-2 sm:gap-2.5 overflow-x-auto md:overflow-visible py-1.5 px-1 scrollbar-none max-w-[calc(100vw-80px)] md:max-w-none items-center">
+              <div
+                ref={thumbListRef}
+                className="flex md:flex-col gap-2 sm:gap-2.5 overflow-x-auto md:overflow-x-hidden md:overflow-y-auto md:min-h-0 py-1.5 px-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden max-w-[calc(100vw-80px)] md:max-w-none items-center"
+              >
                 {galleryItems.map((item, idx) => {
                   const isActive = activeImageIndex === idx;
 
@@ -397,9 +418,10 @@ export default function ProductDetailClient({ id }: ProductDetailClientProps) {
                 <ChevronRight size={16} className="block md:hidden" />
               </button>
             </div>
+            </div>
 
             {/* Main Image Showcase Container */}
-            <div className="flex-1 relative rounded-[5px] bg-[#FCF6F6] p-4 sm:p-6 md:p-8 flex items-center justify-center border border-rose-100/70 shadow-sm min-h-[280px] sm:min-h-[350px] md:min-h-[440px] overflow-hidden group w-full">
+            <div className="flex-1 min-w-0 relative rounded-[5px] bg-[#FCF6F6] p-4 sm:p-6 md:p-8 flex items-center justify-center border border-rose-100/70 shadow-sm min-h-[280px] sm:min-h-[350px] md:h-[520px] lg:h-[480px] xl:h-[600px] overflow-hidden group w-full">
               {/* Badge (only if one is actually set on the book) */}
               {book.badge && (
                 <div className="absolute top-2.5 left-3 z-10">
@@ -449,6 +471,11 @@ export default function ProductDetailClient({ id }: ProductDetailClientProps) {
                 <ChevronRight size={16} />
               </button>
 
+              {/* Position counter: current image / total images */}
+              <span className="absolute bottom-3 left-3 z-10 rounded-full bg-white/90 border border-stone-200 shadow-sm px-2.5 py-1 text-[11px] sm:text-xs font-semibold text-stone-600 tabular-nums">
+                <span className="text-[#C61821]">{activeImageIndex + 1}</span> / {galleryItems.length}
+              </span>
+
               {/* Lightbox / Zoom Trigger */}
               <button
                 type="button"
@@ -461,14 +488,14 @@ export default function ProductDetailClient({ id }: ProductDetailClientProps) {
 
               {/* Center Book / Page Image */}
               <div
-                className="relative max-h-[250px] sm:max-h-[310px] md:max-h-[380px] w-full flex items-center justify-center cursor-pointer transition-transform duration-300 group-hover:scale-[1.02]"
+                className="relative w-full flex items-center justify-center cursor-pointer transition-transform duration-300 group-hover:scale-[1.02]"
                 onClick={() => openSampleModal(activeImageIndex)}
               >
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
                   src={galleryItems[activeImageIndex]?.image || book.image}
                   alt={book.title}
-                  className="max-h-[240px] sm:max-h-[300px] md:max-h-[370px] w-auto object-contain rounded-lg drop-shadow-[0_14px_20px_rgba(0,0,0,0.14)] select-none"
+                  className="max-w-full max-h-[240px] sm:max-h-[300px] md:max-h-[450px] lg:max-h-[410px] xl:max-h-[530px] w-auto h-auto object-contain rounded-lg drop-shadow-[0_14px_20px_rgba(0,0,0,0.14)] select-none"
                 />
               </div>
             </div>

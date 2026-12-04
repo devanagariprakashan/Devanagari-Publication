@@ -12,12 +12,6 @@ interface ReviewRow {
   created_at: string;
 }
 
-// ponytail: fallback 2 reviews until `npx tsx scripts/apply-reviews.ts` seeds the DB.
-const FALLBACK_REVIEWS: ReviewRow[] = [
-  { id: "fallback-1", rating: 5, comment: "पुस्तक की भाषा सरल और परीक्षा-उपयोगी है। पूरा सिलेबस समय पर कवर हो जाता है।", reviewer_name: "राहुल शर्मा", created_at: "" },
-  { id: "fallback-2", rating: 4, comment: "सामग्री अच्छी है और प्रश्न विगत वर्षों पर आधारित हैं। पैकेजिंग व डिलीवरी भी बढ़िया।", reviewer_name: "प्रिया वर्मा", created_at: "" },
-];
-
 function Stars({ value, size = 14 }: { value: number; size?: number }) {
   return (
     <div className="flex items-center gap-0.5">
@@ -81,7 +75,7 @@ export default function BookReviews({ bookId }: { bookId: string | number }) {
           .order("created_at", { ascending: false });
         data = (r2.data ?? []).map((r) => ({ ...r, reviewer_name: null }));
       }
-      if (active) setReviews(data && data.length > 0 ? (data as ReviewRow[]) : FALLBACK_REVIEWS);
+      if (active) setReviews((data ?? []) as ReviewRow[]);
     };
     void load();
     return () => {
@@ -192,6 +186,12 @@ export default function BookReviews({ bookId }: { bookId: string | number }) {
 
         {/* Reviews list */}
         <div className="lg:col-span-7 space-y-3">
+          {reviews.length === 0 && (
+            <div className="bg-white rounded-[8px] border border-stone-200/90 shadow-sm p-6 text-center text-sm text-stone-500">
+              No reviews yet. Be the first to review this book.
+            </div>
+          )}
+
           {reviews.slice(0, visibleCount).map((r) => (
             <div key={r.id} className="bg-white rounded-[8px] border border-stone-200/90 shadow-sm p-4">
               <div className="flex items-center justify-between gap-2 flex-wrap">
