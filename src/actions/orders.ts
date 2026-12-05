@@ -5,7 +5,8 @@ import { revalidatePath } from 'next/cache'
 import { after } from 'next/server'
 import { syncRefundStatuses } from '@/lib/refund-sync'
 import { syncOrderStatusesFromIthink } from '@/lib/ithink-sync'
-import { fetchParcels, withParcels } from '@/lib/parcels'
+import { fetchParcels, fetchPartRefunds, withParcels } from '@/lib/parcels'
+import { syncPartRefunds } from '@/lib/part-refund-sync'
 import type { ActionResult } from './books'
 
 const STATUS_TIMESTAMP_COLUMN: Record<string, string> = {
@@ -78,6 +79,7 @@ export async function getAccountOrders() {
   await syncOrderStatusesFromIthink({ email: cleanEmail }).catch(() => undefined)
   // Refund progress is refreshed in the background (throttled) and shows on the next visit.
   after(() => syncRefundStatuses())
+  after(() => syncPartRefunds())
   const admin = createAdminClient()
   const { data, error } = await admin
     .from('orders')
@@ -91,7 +93,14 @@ export async function getAccountOrders() {
     console.error(parcelError)
     return []
   })
-  return withParcels(mine as ((typeof mine)[number] & { id: string })[], parcels)
+  const orderIds = mine.map((order) => order.id as string)
+  const refunds = await fetchPartRefunds(admin, orderIds).catch((refundError) => {
+    console.error(refundError)
+    return []
+  })
+  // PayU references stay on the server.
+  const shown = refunds.map((refund) => ({ ...refund, token: '', request_id: null }))
+  return withParcels(mine as ((typeof mine)[number] & { id: string })[], parcels, shown)
 }
 
 export type DeliveryAddress = { address: string; landmark: string; city: string; state: string; pincode: string }

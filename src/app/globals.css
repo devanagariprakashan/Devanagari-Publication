@@ -263,3 +263,8 @@ h1, h2, h3, .font-serif, .font-heading {
   animation: rowFadeIn 0.65s ease both;
 }
 
+/* Popups sit inside space-y / space-x containers, whose margin would push the full-screen backdrop and leave a gap. */
+[class*="space-y-"] > .fixed.inset-0,
+[class*="space-x-"] > .fixed.inset-0 {
+  margin: 0 !important;
+}

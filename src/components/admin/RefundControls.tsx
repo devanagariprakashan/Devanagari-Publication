@@ -20,6 +20,8 @@ export function RefundControls({ order, onChange }: { order: Order; onChange: (v
     order.payment_status === "paid" &&
     Boolean(order.payment_id) &&
     !order.awb_number &&
+    // After a book-wise refund the rest is refunded book by book.
+    !order.part_refunds?.some((r) => r.status !== "failed") &&
     ["pending", "failed", null].includes(order.shipment_status) &&
     !["shipped", "delivered"].includes(order.order_status);
 

@@ -35,11 +35,13 @@ import { BookWiseOrders, bookKey } from "./BookWiseOrders";
 import { FilteredStats } from "./FilteredStats";
 import { VerifyPaymentsButton } from "./VerifyPaymentsButton";
 import { RefundControls } from "./RefundControls";
+import { BookRefunds } from "./BookRefunds";
+import { refundedTotal } from "@/lib/part-refunds";
 import { getPaymentReason } from "@/actions/payments";
 import { WhatsAppIcon } from "@/components/icons/WhatsAppIcon";
 import { CreateShipmentButton } from "./CreateShipmentButton";
 import { ParcelList } from "./ParcelList";
-import { hasUnshipped, orderAwbs, type Parcel } from "@/lib/parcels";
+import { hasUnshipped, orderAwbs, type Parcel, type PartRefund } from "@/lib/parcels";
 import { PreorderHold } from "./PreorderHold";
 import { TrackShipmentButton } from "./TrackShipmentButton";
 import { DeleteButton } from "./DeleteButton";
@@ -92,6 +94,7 @@ export type Order = {
   delivered_at: string | null;
   order_items: OrderItem[];
   shipments?: Parcel[];
+  part_refunds?: PartRefund[];
 };
 
 const STATUS_CONFIG: Record<
@@ -228,7 +231,7 @@ export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { or
     // Revenue is money actually received; unpaid orders are totalled separately.
     const paid = orders.filter((o) => paymentBucket(o) === "paid");
     const unpaid = orders.filter((o) => paymentBucket(o) === "pending");
-    const paidRevenue = paid.reduce((sum, o) => sum + (Number(o.total_amount) || 0), 0);
+    const paidRevenue = paid.reduce((sum, o) => sum + (Number(o.total_amount) || 0) - refundedTotal(o), 0);
     const pendingAmount = unpaid.reduce((sum, o) => sum + (Number(o.total_amount) || 0), 0);
     const pendingOrders = orders.filter(
       (o) => o.order_status === "pending" || o.order_status === "confirmed"
@@ -257,7 +260,7 @@ export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { or
     const sumBetween = (from: Date, to: Date) =>
       orders
         .filter((o) => live(o) && new Date(o.created_at) >= from && new Date(o.created_at) < to)
-        .reduce((sum, o) => sum + (Number(o.total_amount) || 0), 0);
+        .reduce((sum, o) => sum + (Number(o.total_amount) || 0) - refundedTotal(o), 0);
     const thisMonth = sumBetween(startOfMonth, new Date(now.getFullYear(), now.getMonth() + 1, 1));
     const lastMonth = sumBetween(startOfLastMonth, startOfMonth);
     // No percentage when last month had no sales — "100%" there would be misleading.
@@ -413,6 +416,7 @@ export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { or
       "Books",
       "Total Copies",
       "Total Amount",
+      "Refunded Amount",
       "Payment Method",
       "Payment Status",
       "Order Status",
@@ -433,6 +437,7 @@ export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { or
       (o.order_items ?? []).map((i) => `${i.product_name} x ${i.quantity || 1}`).join("; "),
       (o.order_items ?? []).reduce((sum, i) => sum + (i.quantity || 1), 0),
       o.total_amount,
+      refundedTotal(o),
       o.payment_method,
       o.payment_status,
       o.order_status,
@@ -459,7 +464,9 @@ export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { or
     setBookFilter("all");
   };
 
-  const failedRefunds = orders.filter((o) => o.refund_status === "failed" && o.payment_status === "paid");
+  const failedRefunds = orders.filter(
+    (o) => (o.refund_status === "failed" && o.payment_status === "paid") || o.part_refunds?.at(-1)?.status === "failed",
+  );
 
   const dateSelect = (
     <div className="flex items-center gap-1.5 rounded-md border border-gray-300 bg-white px-3 py-1.5">
@@ -962,6 +969,11 @@ export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { or
                             </span>
                           )}
                         </div>
+                        {refundedTotal(order) > 0 && (
+                          <span className="block whitespace-nowrap text-xs font-medium text-violet-700">
+                            Book refund ₹{refundedTotal(order).toLocaleString("en-IN")}
+                          </span>
+                        )}
                         <span className="block text-xs capitalize text-gray-400">
                           {order.payment_method || order.payment_gateway || "Online"}
                         </span>
@@ -1416,6 +1428,7 @@ function OrderDetailsModal({
               </div>
             )}
             <RefundControls key={order.id} order={order} onChange={onPaymentChange} />
+            <BookRefunds key={`books-${order.id}`} order={order} />
           </div>
 
           <div className="space-y-2.5 rounded-lg border border-gray-200 p-4">

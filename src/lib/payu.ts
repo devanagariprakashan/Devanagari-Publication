@@ -115,7 +115,7 @@ export async function verifyPayuTransactions(txnids: string[]): Promise<Record<s
   return body.transaction_details as Record<string, PayuTransaction>;
 }
 
-export type PayuRefund = { status: string; amount: number; failed: boolean };
+export type PayuRefund = { id: string; token: string; status: string; amount: number; failed: boolean };
 
 /** Every refund PayU holds for a payment, including ones started from the PayU dashboard. */
 export async function getPayuRefunds(mihpayid: string): Promise<PayuRefund[]> {
@@ -124,9 +124,12 @@ export async function getPayuRefunds(mihpayid: string): Promise<PayuRefund[]> {
   // An unknown answer must never read as "no refunds", or the money could be sent twice.
   if (details === undefined) throw new Error(`PayU refund status unavailable: ${String(body.msg ?? "no details")}`);
   if (!details || typeof details !== "object") return [];
-  return Object.values(details as Record<string, { action?: string; status?: string; amt?: string }>)
-    .filter((record) => /refund|cancel/i.test(record.action ?? ""))
-    .map((record) => ({
+  // PayU keys the records by its request id.
+  return Object.entries(details as Record<string, { action?: string; status?: string; amt?: string; token?: string; request_id?: string }>)
+    .filter(([, record]) => /refund|cancel/i.test(record.action ?? ""))
+    .map(([key, record]) => ({
+      id: String(record.request_id ?? key),
+      token: record.token ?? "",
       status: record.status ?? "unknown",
       amount: Number(record.amt) || 0,
       failed: /fail|reject/i.test(record.status ?? ""),
@@ -134,10 +137,11 @@ export async function getPayuRefunds(mihpayid: string): Promise<PayuRefund[]> {
 }
 
 /** Asks PayU to return money to the customer. `token` must be new for every attempt (23 characters at most). */
-export async function requestPayuRefund(mihpayid: string, token: string, amount: number): Promise<{ accepted: boolean; message: string }> {
+export async function requestPayuRefund(mihpayid: string, token: string, amount: number): Promise<{ accepted: boolean; message: string; requestId: string | null }> {
   const body = await payuCommand("cancel_refund_transaction", { var1: mihpayid, var2: token, var3: amount.toFixed(2) });
   return {
     accepted: Number(body.status) === 1 || Number(body.error_code) === 102,
     message: String(body.msg ?? "No message from PayU"),
+    requestId: body.request_id ? String(body.request_id) : null,
   };
 }

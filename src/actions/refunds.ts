@@ -1,5 +1,6 @@
 'use server'
 import { revalidatePath } from 'next/cache'
+import { fetchPartRefunds } from '@/lib/parcels'
 import { getPayuRefunds, requestPayuRefund, type PayuRefund } from '@/lib/payu'
 import { applyRefunds, saveRefundStatus, type RefundState } from '@/lib/refund-sync'
 import { isAdmin } from '@/lib/require-admin'
@@ -75,6 +76,17 @@ export async function cancelAndRefundOrder(orderId: string): Promise<RefundResul
       .select('id')
     if (claimError) throw claimError
     if (!claimed?.length) return { ok: false, message: 'This order changed just now. Refresh the page and check it again.' }
+    // Checked after the claim, so a book refund starting at the same moment cannot slip past.
+    let bookRefunds = true
+    try {
+      bookRefunds = (await fetchPartRefunds(createAdminClient(), [order.id])).some((r) => r.status !== 'failed')
+    } catch (error) {
+      console.error('Book refunds could not be read', error)
+    }
+    if (bookRefunds) {
+      await setStatus(order.id, 'refund_processing', { payment_status: 'paid', order_status: order.order_status, cancelled_at: order.cancelled_at })
+      return { ok: false, message: 'Some books of this order are already refunded. Use "Refund a Book" for the rest.' }
+    }
     // Clears the mark left by an earlier failed attempt.
     await saveRefundStatus(order.id, null)
     revalidatePath('/admin/orders')

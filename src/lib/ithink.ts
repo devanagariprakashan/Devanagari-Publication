@@ -1,5 +1,5 @@
 import { createAdminClient } from "@/lib/supabase/admin";
-import { fetchParcels, parcelCodAmount, remainingQuantities, resolveSelection, selectionValue, withParcels } from "@/lib/parcels";
+import { fetchParcels, fetchPartRefunds, parcelCodAmount, remainingQuantities, resolveSelection, selectionValue, withParcels } from "@/lib/parcels";
 
 type Order = {
   id: string; order_number: string; customer_name: string | null; customer_email: string | null;
@@ -118,7 +118,7 @@ export async function createIthinkShipment(orderId: string, overrides: ShipmentO
     const allItems = (items || []) as OrderItem[];
     if (!allItems.length) throw new Error("Order has no items for iThink shipment");
 
-    const [withSent] = withParcels([{ id: orderId, awb_number: order.awb_number, order_items: allItems }], await fetchParcels(admin, [orderId]));
+    const [withSent] = withParcels([{ id: orderId, awb_number: order.awb_number, order_items: allItems }], await fetchParcels(admin, [orderId]), await fetchPartRefunds(admin, [orderId]));
     const selection = resolveSelection(withSent, overrides.items);
     const left = remainingQuantities(withSent);
     const complete = allItems.every((item) => (selection[item.id] ?? 0) === left[item.id]);

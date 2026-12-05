@@ -4,7 +4,8 @@ import { createClient } from "@/lib/supabase/server";
 import { reconcilePayments } from "@/lib/payu-reconcile";
 import { syncRefundStatuses } from "@/lib/refund-sync";
 import { syncOrderStatusesFromIthink } from "@/lib/ithink-sync";
-import { fetchParcels, withParcels } from "@/lib/parcels";
+import { fetchParcels, fetchPartRefunds, withParcels } from "@/lib/parcels";
+import { syncPartRefunds } from "@/lib/part-refund-sync";
 import { OrdersManager } from "@/components/admin/OrdersManager";
 import type { Order } from "@/components/admin/OrdersManager";
 
@@ -33,7 +34,12 @@ async function fetchAllOrders(): Promise<Order[]> {
     console.error(error);
     return [];
   });
-  return withParcels([...orders.values()], parcels);
+  // Shown only; the server reads refunds again before shipping or refunding.
+  const refunds = await fetchPartRefunds(supabase).catch((error) => {
+    console.error(error);
+    return [];
+  });
+  return withParcels([...orders.values()], parcels, refunds);
 }
 
 export default async function OrdersPage({ searchParams }: { searchParams: Promise<{ q?: string }> }) {
@@ -45,6 +51,7 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
   const siteUrl = process.env.NEXT_PUBLIC_SITE_URL?.trim().replace(/\/+$/, "") || `https://${(await headers()).get("host")}`;
   after(() => reconcilePayments(siteUrl));
   after(() => syncRefundStatuses());
+  after(() => syncPartRefunds());
   const orders = await fetchAllOrders();
 
   return (

@@ -19,11 +19,26 @@ export type Parcel = {
 
 export type ShippableItem = { id: string; product_name: string; quantity: number; unit_price: number };
 
+/** A book-wise refund (part-refunds-migration.sql). Unless it failed, its copies are not to be shipped. */
+export type PartRefund = {
+  id: string;
+  order_id: string;
+  items: ParcelItem[];
+  amount: number;
+  status: "processing" | "pending" | "completed" | "failed";
+  token: string;
+  request_id: string | null;
+  created_at: string;
+};
+
 export type ShippableOrder = {
   awb_number: string | null;
   order_items?: ShippableItem[];
   shipments?: Parcel[];
+  part_refunds?: PartRefund[];
 };
+
+export const liveRefunds = (order: ShippableOrder) => (order.part_refunds ?? []).filter((r) => r.status !== "failed");
 
 export const PARCEL_STATUS_LABELS: Record<Parcel["delivery_status"], string> = {
   booked: "Ready to dispatch",
@@ -31,14 +46,20 @@ export const PARCEL_STATUS_LABELS: Record<Parcel["delivery_status"], string> = {
   delivered: "Delivered",
 };
 
-/** Copies of each order item that are not in any parcel yet. */
+export const refundedCopies = (order: ShippableOrder, itemId: string) =>
+  liveRefunds(order)
+    .flatMap((refund) => refund.items)
+    .filter((line) => line.order_item_id === itemId)
+    .reduce((sum, line) => sum + line.quantity, 0);
+
+/** Copies of each order item that are neither in a parcel nor refunded. */
 export function remainingQuantities(order: ShippableOrder): Record<string, number> {
   const parcels = order.shipments ?? [];
   // Orders shipped before parcels existed carry only an AWB, which covered everything.
   const shippedWhole = parcels.length === 0 && Boolean(order.awb_number);
   const left: Record<string, number> = {};
   for (const item of order.order_items ?? []) left[item.id] = shippedWhole ? 0 : item.quantity;
-  for (const parcel of parcels) {
+  for (const parcel of [...parcels, ...liveRefunds(order)]) {
     for (const line of parcel.items) {
       if (line.order_item_id in left) left[line.order_item_id] = Math.max(0, left[line.order_item_id] - line.quantity);
     }
@@ -92,7 +113,7 @@ const COLUMNS = "id,order_id,seq,items,awb_number,courier,cod_amount,delivery_st
 const PAGE = 1000;
 const ID_CHUNK = 100;
 
-type Query = PromiseLike<{ data: unknown; error: { message: string } | null }> & {
+type Query = PromiseLike<{ data: unknown; error: { message: string; code?: string } | null }> & {
   in(column: string, values: string[]): Query;
   order(column: string): Query;
   range(from: number, to: number): Query;
@@ -119,9 +140,44 @@ export async function fetchParcels(client: unknown, orderIds?: string[]): Promis
   return parcels;
 }
 
-/** Puts each order's parcels on it. */
-export function withParcels<T extends { id: string }>(orders: T[], parcels: Parcel[]): (T & { shipments: Parcel[] })[] {
-  const byOrder = new Map<string, Parcel[]>();
-  for (const parcel of parcels) byOrder.set(parcel.order_id, [...(byOrder.get(parcel.order_id) ?? []), parcel]);
-  return orders.map((order) => ({ ...order, shipments: byOrder.get(order.id) ?? [] }));
+const REFUND_COLUMNS = "id,order_id,items,amount,status,token,request_id,created_at";
+
+/** Book-wise refunds of the given orders, or of every order. */
+export async function fetchPartRefunds(client: unknown, orderIds?: string[]): Promise<PartRefund[]> {
+  const db = client as { from(table: string): { select(columns: string): Query } };
+  const chunks: (string[] | undefined)[] = orderIds ? [] : [undefined];
+  for (let i = 0; i < (orderIds?.length ?? 0); i += ID_CHUNK) chunks.push(orderIds!.slice(i, i + ID_CHUNK));
+
+  const refunds: PartRefund[] = [];
+  for (const ids of chunks) {
+    for (let from = 0; ; from += PAGE) {
+      let query = db.from("order_refunds").select(REFUND_COLUMNS);
+      if (ids) query = query.in("order_id", ids);
+      const { data, error } = await query.order("order_id").order("created_at").range(from, from + PAGE - 1);
+      // Without the table no book can have been refunded. Any other error must stop the caller.
+      if (error && (error.code === "PGRST205" || error.code === "42P01")) return [];
+      if (error) throw new Error(`Could not read refunds: ${error.message}`);
+      const rows = (data ?? []) as PartRefund[];
+      refunds.push(...rows);
+      if (rows.length < PAGE) break;
+    }
+  }
+  return refunds;
+}
+
+function groupByOrder<T extends { order_id: string }>(rows: T[]) {
+  const byOrder = new Map<string, T[]>();
+  for (const row of rows) byOrder.set(row.order_id, [...(byOrder.get(row.order_id) ?? []), row]);
+  return byOrder;
+}
+
+/** Puts each order's parcels and book-wise refunds on it. Both are needed to know what is left to ship. */
+export function withParcels<T extends { id: string }>(
+  orders: T[],
+  parcels: Parcel[],
+  refunds: PartRefund[],
+): (T & { shipments: Parcel[]; part_refunds: PartRefund[] })[] {
+  const sent = groupByOrder(parcels);
+  const refunded = groupByOrder(refunds);
+  return orders.map((order) => ({ ...order, shipments: sent.get(order.id) ?? [], part_refunds: refunded.get(order.id) ?? [] }));
 }

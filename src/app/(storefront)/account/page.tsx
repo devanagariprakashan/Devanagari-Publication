@@ -29,7 +29,7 @@ import { createClient } from "@/lib/supabase/client";
 import { formatShipDate, getSiteSettings, SITE_DEFAULTS } from "@/lib/site-settings";
 import TrackShipmentInline from "@/components/TrackShipmentInline";
 import CustomerParcels from "@/components/account/CustomerParcels";
-import { orderAwbs, remainingQuantities, type Parcel } from "@/lib/parcels";
+import { liveRefunds, orderAwbs, remainingQuantities, type Parcel } from "@/lib/parcels";
 import DeliveryAddressCard from "@/components/account/DeliveryAddressCard";
 import { getAccountOrders } from "@/actions/orders";
 import { customerLogout, getCustomerSession } from "@/actions/customer-auth";
@@ -98,6 +98,7 @@ interface AccountOrder {
     gatewayOrderId: string | null;
     paymentId: string | null;
     refundStatus: string | null;
+    bookRefunds: { amount: number; books: string; done: boolean }[];
   };
   shipment: {
     status: string;
@@ -199,6 +200,11 @@ async function fetchAccountOrders(email: string, standardDeliveryDays: string): 
         gatewayOrderId: (order.gateway_order_id as string | null) ?? null,
         paymentId: (order.payment_id as string | null) ?? null,
         refundStatus: (order.refund_status as string | null) ?? null,
+        bookRefunds: liveRefunds({ awb_number: null, part_refunds: order.part_refunds }).map((refund) => ({
+          amount: Number(refund.amount),
+          books: refund.items.map((line) => `${line.name} × ${line.quantity}`).join(", "),
+          done: refund.status === "completed",
+        })),
       },
       shipment: {
         status: (order.shipment_status as string | null) ?? "pending",
@@ -207,7 +213,7 @@ async function fetchAccountOrders(email: string, standardDeliveryDays: string): 
         parcels: order.shipments,
         waiting: (() => {
           if (!order.shipments.length || order.order_status === "cancelled") return [];
-          const left = remainingQuantities({ awb_number: order.awb_number as string | null, shipments: order.shipments, order_items: rawItems });
+          const left = remainingQuantities({ awb_number: order.awb_number as string | null, shipments: order.shipments, part_refunds: order.part_refunds, order_items: rawItems });
           return rawItems.filter((item) => left[item.id] > 0).map((item) => ({ name: item.product_name, quantity: left[item.id] }));
         })(),
       },
@@ -1957,6 +1963,11 @@ function AccountPageContent() {
                       : "Your refund has been started. It usually arrives in 5-7 working days."}
                   </p>
                 )}
+                {selectedOrder.payment.bookRefunds.map((refund, index) => (
+                  <p key={index} className="font-semibold text-emerald-700">
+                    ₹{refund.amount.toLocaleString("en-IN")} {refund.done ? "refunded" : "refund started"} for {refund.books}
+                  </p>
+                ))}
                 {selectedOrder.payment.refundStatus === "failed" && selectedOrder.orderStatus === "cancelled" && (
                   <p className="font-semibold text-amber-700">Your refund could not be completed yet. Please contact us.</p>
                 )}
