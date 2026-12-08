@@ -1,6 +1,5 @@
-import { NextResponse } from "next/server";
-import crypto from "node:crypto";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { allowed, reply } from "@/lib/erp-auth";
 import { summarize, type ErpBook, type ErpOrder, type ErpRefund } from "@/lib/erp-summary";
 
 export const dynamic = "force-dynamic";
@@ -13,17 +12,6 @@ const PAGE = 1000;
 const MAX_ORDERS = 50000;
 const MAX_DAYS = 1100;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
-
-const digest = (value: string) => crypto.createHash("sha256").update(value).digest();
-
-function allowed(request: Request): boolean {
-  const secret = process.env.ERP_SYNC_SECRET?.trim() ?? "";
-  if (secret.length < 32) return false; // not configured, or too weak to accept
-  return crypto.timingSafeEqual(digest(request.headers.get("authorization") ?? ""), digest(`Bearer ${secret}`));
-}
-
-const reply = (body: unknown, status = 200) =>
-  NextResponse.json(body, { status, headers: { "Cache-Control": "no-store" } });
 
 export async function GET(request: Request) {
   if (!allowed(request)) return reply({ error: "Unauthorized" }, 401);
