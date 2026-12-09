@@ -165,7 +165,7 @@ const STATUS_OPTIONS = [
 
 const PAGE_SIZES = [25, 50, 100];
 
-type DateFilter = "all" | "today" | "7d" | "30d" | "month";
+type DateFilter = "all" | "today" | "7d" | "30d" | "month" | "custom";
 
 const DATE_LABELS: Record<DateFilter, string> = {
   all: "All Time",
@@ -173,6 +173,7 @@ const DATE_LABELS: Record<DateFilter, string> = {
   "7d": "Last 7 days",
   "30d": "Last 30 days",
   month: "This month",
+  custom: "Custom range",
 };
 
 const PAYMENT_LABELS: Record<string, string> = {
@@ -183,8 +184,17 @@ const PAYMENT_LABELS: Record<string, string> = {
   failed: "Failed / Cancelled",
 };
 
-function inDateRange(createdAt: string, filter: DateFilter): boolean {
+type DateRange = { from: string; to: string };
+
+function inDateRange(createdAt: string, filter: DateFilter, range: DateRange = { from: "", to: "" }): boolean {
   if (filter === "all") return true;
+  if (filter === "custom") {
+    // Both ends are whole days, so an order placed at 11 pm on the last day is still included.
+    const created = new Date(createdAt);
+    if (range.from && created < new Date(`${range.from}T00:00:00`)) return false;
+    if (range.to && created > new Date(`${range.to}T23:59:59.999`)) return false;
+    return true;
+  }
   const now = new Date();
   const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   const from =
@@ -207,6 +217,7 @@ export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { or
   const [selectedOrder, setSelectedOrder] = useState<Order | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [dateFilter, setDateFilter] = useState<DateFilter>("all");
+  const [customRange, setCustomRange] = useState<DateRange>({ from: "", to: "" });
   const [view, setView] = useState<"orders" | "books">("orders");
   const [bookFilter, setBookFilter] = useState("all");
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
@@ -319,7 +330,7 @@ export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { or
           return false;
         }
 
-        if (!inDateRange(order.created_at, dateFilter)) return false;
+        if (!inDateRange(order.created_at, dateFilter, customRange)) return false;
 
         if (bookFilter !== "all" && !order.order_items?.some((i) => bookKey(i) === bookFilter)) {
           return false;
@@ -367,10 +378,10 @@ export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { or
         }
         return 0;
       });
-  }, [orders, selectedStatusTab, paymentFilter, dateFilter, bookFilter, searchQuery, sortBy]);
+  }, [orders, selectedStatusTab, paymentFilter, dateFilter, customRange, bookFilter, searchQuery, sortBy]);
 
   // Only one page of rows is rendered; thousands at once freeze the browser. Totals, search and export still use every order.
-  const filterKey = [selectedStatusTab, paymentFilter, dateFilter, bookFilter, searchQuery, sortBy, pageSize].join("|");
+  const filterKey = [selectedStatusTab, paymentFilter, dateFilter, customRange.from, customRange.to, bookFilter, searchQuery, sortBy, pageSize].join("|");
   const totalPages = Math.max(1, Math.ceil(filteredOrders.length / pageSize));
   // Changing any filter starts again from page 1.
   const page = Math.min(pageState.key === filterKey ? pageState.page : 1, totalPages);
@@ -448,10 +459,13 @@ export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { or
     downloadCsv(`Devanagari_Orders_${new Date().toISOString().split("T")[0]}.csv`, headers, rows);
   };
 
+  const dateLabel =
+    dateFilter === "custom" ? `${customRange.from || "Start"} to ${customRange.to || "Today"}` : DATE_LABELS[dateFilter];
+
   const activeFilters = [
     selectedStatusTab !== "all" && `Status: ${STATUS_CONFIG[selectedStatusTab]?.label ?? selectedStatusTab}`,
     paymentFilter !== "all" && PAYMENT_LABELS[paymentFilter],
-    dateFilter !== "all" && DATE_LABELS[dateFilter],
+    dateFilter !== "all" && dateLabel,
     bookFilter !== "all" && bookOptions.find(([key]) => key === bookFilter)?.[1],
     searchQuery.trim() && `Search: ${searchQuery.trim()}`,
   ].filter((label): label is string => Boolean(label));
@@ -461,6 +475,7 @@ export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { or
     setSelectedStatusTab("all");
     setPaymentFilter("all");
     setDateFilter("all");
+    setCustomRange({ from: "", to: "" });
     setBookFilter("all");
   };
 
@@ -468,21 +483,44 @@ export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { or
     (o) => (o.refund_status === "failed" && o.payment_status === "paid") || o.part_refunds?.at(-1)?.status === "failed",
   );
 
+  const dateInput = (field: "from" | "to") => (
+    <label className="flex items-center gap-1.5 text-xs font-medium text-gray-600">
+      {field === "from" ? "From" : "To"}
+      <input
+        type="date"
+        value={customRange[field]}
+        min={field === "to" ? customRange.from || undefined : undefined}
+        max={field === "from" ? customRange.to || undefined : undefined}
+        onChange={(e) => setCustomRange((prev) => ({ ...prev, [field]: e.target.value }))}
+        className="rounded-md border border-gray-300 bg-white px-2 py-1.5 text-xs text-gray-700 focus:border-brand-500 focus:outline-none focus:ring-1 focus:ring-brand-500"
+      />
+    </label>
+  );
+
   const dateSelect = (
-    <div className="flex items-center gap-1.5 rounded-md border border-gray-300 bg-white px-3 py-1.5">
-      <Calendar className="h-3.5 w-3.5 text-gray-400" />
-      <select
-        value={dateFilter}
-        onChange={(e) => setDateFilter(e.target.value as DateFilter)}
-        aria-label="Filter by date"
-        className="cursor-pointer bg-transparent text-xs font-medium text-gray-700 focus:outline-none"
-      >
-        <option value="all">All Time</option>
-        <option value="today">Today</option>
-        <option value="7d">Last 7 days</option>
-        <option value="30d">Last 30 days</option>
-        <option value="month">This month</option>
-      </select>
+    <div className="flex flex-wrap items-center gap-2">
+      <div className="flex items-center gap-1.5 rounded-md border border-gray-300 bg-white px-3 py-1.5">
+        <Calendar className="h-3.5 w-3.5 text-gray-400" />
+        <select
+          value={dateFilter}
+          onChange={(e) => setDateFilter(e.target.value as DateFilter)}
+          aria-label="Filter by date"
+          className="cursor-pointer bg-transparent text-xs font-medium text-gray-700 focus:outline-none"
+        >
+          <option value="all">All Time</option>
+          <option value="today">Today</option>
+          <option value="7d">Last 7 days</option>
+          <option value="30d">Last 30 days</option>
+          <option value="month">This month</option>
+          <option value="custom">Custom range</option>
+        </select>
+      </div>
+      {dateFilter === "custom" && (
+        <>
+          {dateInput("from")}
+          {dateInput("to")}
+        </>
+      )}
     </div>
   );
 
@@ -633,14 +671,14 @@ export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { or
         <div className="space-y-4">
           {dateFilter !== "all" && (
             <FilteredStats
-              orders={orders.filter((o) => inDateRange(o.created_at, dateFilter))}
+              orders={orders.filter((o) => inDateRange(o.created_at, dateFilter, customRange))}
               bookFilter="all"
-              filters={[DATE_LABELS[dateFilter]]}
+              filters={[dateLabel]}
               onClear={() => setDateFilter("all")}
             />
           )}
         <BookWiseOrders
-          orders={orders.filter((o) => inDateRange(o.created_at, dateFilter))}
+          orders={orders.filter((o) => inDateRange(o.created_at, dateFilter, customRange))}
           onViewOrders={(key) => {
             // Show every confirmed and pending order for this book, whatever was filtered before.
             setSearchQuery("");
