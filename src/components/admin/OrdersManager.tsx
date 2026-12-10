@@ -35,6 +35,7 @@ import { BookWiseOrders, bookKey } from "./BookWiseOrders";
 import { FilteredStats } from "./FilteredStats";
 import { VerifyPaymentsButton } from "./VerifyPaymentsButton";
 import { RefundControls } from "./RefundControls";
+import { BulkShipButton } from "./BulkShipButton";
 import { BookRefunds } from "./BookRefunds";
 import { refundedTotal } from "@/lib/part-refunds";
 import { getPaymentReason } from "@/actions/payments";
@@ -220,6 +221,7 @@ export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { or
   const [customRange, setCustomRange] = useState<DateRange>({ from: "", to: "" });
   const [view, setView] = useState<"orders" | "books">("orders");
   const [bookFilter, setBookFilter] = useState("all");
+  const [amountFilter, setAmountFilter] = useState("all");
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [pageSize, setPageSize] = useState(PAGE_SIZES[0]);
   const [pageState, setPageState] = useState({ key: "", page: 1 });
@@ -306,6 +308,16 @@ export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { or
     return [...titles.entries()].sort((a, b) => a[1].localeCompare(b[1]));
   }, [orders]);
 
+  // Every order total, for the amount filter (e.g. all ₹375 orders of one offer).
+  const amountOptions = useMemo(() => {
+    const counts = new Map<number, number>();
+    for (const order of orders) {
+      const amount = Number(order.total_amount) || 0;
+      counts.set(amount, (counts.get(amount) ?? 0) + 1);
+    }
+    return [...counts.entries()].sort((a, b) => a[0] - b[0]);
+  }, [orders]);
+
   const filteredOrders = useMemo(() => {
     return orders
       .filter((order) => {
@@ -333,6 +345,10 @@ export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { or
         if (!inDateRange(order.created_at, dateFilter, customRange)) return false;
 
         if (bookFilter !== "all" && !order.order_items?.some((i) => bookKey(i) === bookFilter)) {
+          return false;
+        }
+
+        if (amountFilter !== "all" && (Number(order.total_amount) || 0) !== Number(amountFilter)) {
           return false;
         }
 
@@ -378,10 +394,10 @@ export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { or
         }
         return 0;
       });
-  }, [orders, selectedStatusTab, paymentFilter, dateFilter, customRange, bookFilter, searchQuery, sortBy]);
+  }, [orders, selectedStatusTab, paymentFilter, dateFilter, customRange, bookFilter, amountFilter, searchQuery, sortBy]);
 
   // Only one page of rows is rendered; thousands at once freeze the browser. Totals, search and export still use every order.
-  const filterKey = [selectedStatusTab, paymentFilter, dateFilter, customRange.from, customRange.to, bookFilter, searchQuery, sortBy, pageSize].join("|");
+  const filterKey = [selectedStatusTab, paymentFilter, dateFilter, customRange.from, customRange.to, bookFilter, amountFilter, searchQuery, sortBy, pageSize].join("|");
   const totalPages = Math.max(1, Math.ceil(filteredOrders.length / pageSize));
   // Changing any filter starts again from page 1.
   const page = Math.min(pageState.key === filterKey ? pageState.page : 1, totalPages);
@@ -392,11 +408,12 @@ export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { or
     tableRef.current?.scrollIntoView({ block: "start" });
   };
 
-  const allVisibleSelected = pageOrders.length > 0 && pageOrders.every((o) => selectedIds.has(o.id));
+  // The header checkbox picks every order matching the filters, on all pages, not only the rows shown.
+  const allVisibleSelected = filteredOrders.length > 0 && filteredOrders.every((o) => selectedIds.has(o.id));
   const toggleAll = () => {
     setSelectedIds((prev) => {
       const next = new Set(prev);
-      for (const o of pageOrders) {
+      for (const o of filteredOrders) {
         if (allVisibleSelected) next.delete(o.id);
         else next.add(o.id);
       }
@@ -467,6 +484,7 @@ export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { or
     paymentFilter !== "all" && PAYMENT_LABELS[paymentFilter],
     dateFilter !== "all" && dateLabel,
     bookFilter !== "all" && bookOptions.find(([key]) => key === bookFilter)?.[1],
+    amountFilter !== "all" && `Amount: ₹${Number(amountFilter).toLocaleString("en-IN")}`,
     searchQuery.trim() && `Search: ${searchQuery.trim()}`,
   ].filter((label): label is string => Boolean(label));
 
@@ -477,6 +495,7 @@ export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { or
     setDateFilter("all");
     setCustomRange({ from: "", to: "" });
     setBookFilter("all");
+    setAmountFilter("all");
   };
 
   const failedRefunds = orders.filter(
@@ -771,6 +790,23 @@ export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { or
             </div>
 
             <div className="flex items-center gap-1.5 rounded-md border border-gray-300 bg-white px-3 py-1.5">
+              <IndianRupee className="h-3.5 w-3.5 text-gray-400" />
+              <select
+                value={amountFilter}
+                onChange={(e) => setAmountFilter(e.target.value)}
+                aria-label="Filter by order amount"
+                className="cursor-pointer bg-transparent text-xs font-medium text-gray-700 focus:outline-none"
+              >
+                <option value="all">All Amounts</option>
+                {amountOptions.map(([amount, count]) => (
+                  <option key={amount} value={String(amount)}>
+                    ₹{amount.toLocaleString("en-IN")} ({count})
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="flex items-center gap-1.5 rounded-md border border-gray-300 bg-white px-3 py-1.5">
               <CreditCard className="h-3.5 w-3.5 text-gray-400" />
               <select
                 value={paymentFilter}
@@ -806,6 +842,36 @@ export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { or
         <FilteredStats orders={filteredOrders} bookFilter={bookFilter} filters={activeFilters} onClear={clearFilters} />
       )}
 
+      {selectedIds.size > 0 && (
+        <div className="flex flex-wrap items-center gap-3 rounded-lg border border-rose-200 bg-rose-50/60 px-4 py-2.5 text-sm text-gray-700">
+          <span className="font-semibold text-gray-900">{selectedIds.size} selected</span>
+          {filteredOrders.some((o) => !selectedIds.has(o.id)) && (
+            <button
+              type="button"
+              onClick={() => setSelectedIds((prev) => new Set([...prev, ...filteredOrders.map((o) => o.id)]))}
+              className="text-xs font-semibold text-brand-600 hover:underline"
+            >
+              Select all {filteredOrders.length} matching orders
+            </button>
+          )}
+          <button type="button" onClick={() => setSelectedIds(new Set())} className="text-xs font-medium text-gray-500 hover:underline">
+            Clear selection
+          </button>
+          <div className="ml-auto">
+            <BulkShipButton
+              orders={orders.filter((o) => selectedIds.has(o.id))}
+              onShipped={(ids) =>
+                setSelectedIds((prev) => {
+                  const next = new Set(prev);
+                  for (const id of ids) next.delete(id);
+                  return next;
+                })
+              }
+            />
+          </div>
+        </div>
+      )}
+
       {/* Orders table */}
       <div ref={tableRef} className={card + " scroll-mt-20 overflow-hidden"}>
         <div className="overflow-x-auto">
@@ -817,7 +883,8 @@ export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { or
                     type="checkbox"
                     checked={allVisibleSelected}
                     onChange={toggleAll}
-                    aria-label="Select all orders"
+                    aria-label={`Select all ${filteredOrders.length} matching orders`}
+                    title={`Select all ${filteredOrders.length} matching orders`}
                     className="h-4 w-4 cursor-pointer rounded border-gray-300 text-brand-600 focus:ring-brand-500"
                   />
                 </th>

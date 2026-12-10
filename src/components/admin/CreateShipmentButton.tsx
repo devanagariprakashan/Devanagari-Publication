@@ -7,7 +7,7 @@ import type { CourierRate } from "@/lib/ithink";
 import { hasUnshipped, parcelCodAmount, remainingQuantities, type ShippableOrder } from "@/lib/parcels";
 import { btnPrimary, btnSecondary } from "./ui";
 
-const PRESETS = [
+export const PRESETS = [
   { label: "1 Book", length: "22", width: "15", height: "3", weight: "0.4" },
   { label: "2-3 Books", length: "25", width: "18", height: "6", weight: "0.9" },
   { label: "Bulk Bundle", length: "30", width: "22", height: "10", weight: "1.8" },

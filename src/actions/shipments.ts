@@ -6,8 +6,11 @@ import { fetchParcels, fetchPartRefunds, parcelCodAmount, resolveSelection, sele
 import { isAdmin } from '@/lib/require-admin'
 
 export type CreateShipmentResult =
-  | { success: true; waybill: string | null; complete: boolean }
+  | { success: true; waybill: string | null; complete: boolean; note?: string }
   | { error: string }
+
+/** The courier for a "Ship Selected" run. Left out: iThink picks by the account's courier priority. */
+export type BulkCourier = { courier: string; serviceType: string; fallback: boolean }
 
 export type TrackShipmentResult =
   | { success: true; tracking: ShipmentTracking }
@@ -89,7 +92,13 @@ export async function createShipmentAction(orderId: string, formData: FormData):
       items: chosenItems(formData),
     })
     revalidatePath('/admin/orders')
+    return shipmentResult(result)
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : 'Shipment creation failed unexpectedly.' }
+  }
+}
 
+function shipmentResult(result: Awaited<ReturnType<typeof createIthinkShipment>>): CreateShipmentResult {
     switch (result.status) {
       case 'created':
         return { success: true, waybill: result.waybill ?? null, complete: result.complete }
@@ -106,7 +115,79 @@ export async function createShipmentAction(orderId: string, formData: FormData):
       case 'failed':
         return { error: result.error }
     }
+}
+
+const BOX_FIELDS = ['length', 'width', 'height', 'weight'] as const
+
+/**
+ * One order of a "Ship Selected" run: every book still to send, in one parcel, with the courier iThink picks.
+ * Only paid or Cash on Delivery orders; a held pre-order is released first. Admin only.
+ */
+export async function bulkShipOrder(
+  orderId: string,
+  box: Record<string, unknown>,
+  choice?: BulkCourier | null,
+): Promise<CreateShipmentResult> {
+  try {
+    if (!(await isAdmin())) return { error: 'Please sign in as an admin.' }
+    if (typeof orderId !== 'string' || !orderId) return { error: 'Order not found.' }
+    let courier: { courier: string; serviceType: string } | null = null
+    if (choice) {
+      const name = String(choice.courier ?? '').trim().toLowerCase()
+      const serviceType = String(choice.serviceType ?? '').trim().toLowerCase()
+      if (!/^[a-z0-9][a-z0-9 ._-]{0,39}$/.test(name) || !/^(surface|air)?$/.test(serviceType)) return { error: 'Choose the courier again.' }
+      courier = { courier: name, serviceType }
+    }
+    const dims: Record<(typeof BOX_FIELDS)[number], string> = { length: '', width: '', height: '', weight: '' }
+    for (const key of BOX_FIELDS) {
+      const value = String(box?.[key] ?? '').trim()
+      if (!/^\d{1,3}(\.\d{1,2})?$/.test(value) || Number(value) <= 0) return { error: 'Enter the box size and weight.' }
+      dims[key] = value
+    }
+
+    const admin = createAdminClient()
+    const { data: order, error } = await admin
+      .from('orders')
+      .select('payment_method,payment_status,shipping_method,is_preorder')
+      .eq('id', orderId)
+      .maybeSingle()
+    if (error) throw error
+    if (!order) return { error: 'Order not found.' }
+    const status = String(order.payment_status ?? '')
+    const payable = order.payment_method === 'cod' ? status !== 'failed' && !status.startsWith('refund') : status === 'paid'
+    if (!payable) return { error: 'Not paid, so it was not shipped.' }
+    // Express buyers paid for a faster courier, which has to be picked by hand.
+    if (order.shipping_method === 'express') return { error: 'Express order: ship it from its own Create Shipment button.' }
+
+    if (order.is_preorder) {
+      const { error: releaseError } = await admin
+        .from('orders')
+        .update({ is_preorder: false })
+        .eq('id', orderId)
+        .eq('is_preorder', true)
+        .neq('order_status', 'cancelled')
+      if (releaseError) throw releaseError
+    }
+
+    let result = await createIthinkShipment(orderId, courier ? { ...dims, ...courier } : dims)
+    let note: string | undefined
+    // The chosen courier does not reach every pincode. Nothing was booked (no AWB in the message),
+    // so trying again with iThink's own choice cannot send the parcel twice.
+    if (
+      courier &&
+      choice?.fallback === true &&
+      result.status === 'failed' &&
+      !result.error.startsWith('Courier booked AWB') &&
+      /servic|pincode|not available/i.test(result.error)
+    ) {
+      result = await createIthinkShipment(orderId, dims)
+      note = `${courier.courier} does not deliver here, so iThink chose the courier`
+    }
+    revalidatePath('/admin/orders')
+    const final = shipmentResult(result)
+    return 'success' in final && note ? { ...final, note } : final
   } catch (error) {
+    console.error('Bulk shipment failed for an order', orderId, error)
     return { error: error instanceof Error ? error.message : 'Shipment creation failed unexpectedly.' }
   }
 }
