@@ -7,6 +7,7 @@ type Order = {
   shipping_address: string | null; landmark: string | null; city: string | null;
   state: string | null; pincode: string | null; shipment_status: string | null; is_preorder: boolean | null;
   shipping_charge: number | null; order_status: string; awb_number: string | null;
+  shipment_response: unknown;
 };
 type OrderItem = { id: string; product_name: string; product_sku: string | null; quantity: number; unit_price: number };
 
@@ -83,7 +84,7 @@ export async function createIthinkShipment(orderId: string, overrides: ShipmentO
   const config = getConfig();
   if (!config) return { status: "not_configured" as const };
   const admin = createAdminClient();
-  const columns = "id,order_number,customer_name,customer_email,customer_phone,total_amount,payment_method,shipping_address,landmark,city,state,pincode,shipment_status,shipping_charge,is_preorder,order_status,awb_number";
+  const columns = "id,order_number,customer_name,customer_email,customer_phone,total_amount,payment_method,shipping_address,landmark,city,state,pincode,shipment_status,shipping_charge,is_preorder,order_status,awb_number,shipment_response";
   const { data: current, error: orderError } = await admin.from("orders")
     .select(columns).eq("id", orderId).maybeSingle<Order>();
   if (orderError) throw orderError;
@@ -121,7 +122,11 @@ export async function createIthinkShipment(orderId: string, overrides: ShipmentO
     const shippingCharge = seq === 1 ? Number(order.shipping_charge ?? 0) : 0;
     const codAmount = order.payment_method === "cod" ? parcelCodAmount(withSent, Number(order.total_amount), selection) : 0;
     // iThink needs a different order number for every parcel; a whole order keeps its own.
-    const reference = seq === 1 && complete ? order.order_number : `${order.order_number}-${seq}`;
+    // After a shipment was cancelled in iThink (see actions/ithink-cancelled.ts) the old number may still be
+    // taken there, so the new booking gets a short unique ending.
+    const rebooking = Boolean((order.shipment_response as { cancelled_in_ithink?: unknown } | null)?.cancelled_in_ithink);
+    const reference = (seq === 1 && complete ? order.order_number : `${order.order_number}-${seq}`)
+      + (rebooking ? `-R${Date.now().toString(36).slice(-4).toUpperCase()}` : "");
 
     // iThink validates total_amount as merchandise value only (products + shipping) — it must exclude the COD handling fee,
     // which is instead collected via cod_amount below. Sending the order's grand total here triggers "Invalid order total Amount".
@@ -243,6 +248,45 @@ export async function trackIthinkShipment(awb: string): Promise<ShipmentTracking
     }).reverse(),
   };
 }
+
+/**
+ * Live iThink status (current_status) of each AWB, a few batches at a time.
+ * A batch iThink does not answer is left out, so a missing AWB means "unknown", never "cancelled".
+ */
+export async function fetchIthinkStatuses(awbs: string[]): Promise<Record<string, { status: string; courier: string | null }>> {
+  const accessToken = process.env.ITHINK_ACCESS_TOKEN?.trim();
+  const secretKey = process.env.ITHINK_SECRET_KEY?.trim();
+  if (!accessToken || !secretKey) throw new Error("iThink Logistics API credentials are not configured on the server.");
+  const batches: string[][] = [];
+  for (let i = 0; i < awbs.length; i += 10) batches.push(awbs.slice(i, i + 10));
+  const statuses: Record<string, { status: string; courier: string | null }> = {};
+  for (let i = 0; i < batches.length; i += 5) {
+    await Promise.all(batches.slice(i, i + 5).map(async (batch) => {
+      try {
+        const response = await fetch("https://api.ithinklogistics.com/api_v3/order/track.json", {
+          method: "POST",
+          headers: { "content-type": "application/json", "cache-control": "no-cache" },
+          body: JSON.stringify({ data: { awb_number_list: batch.join(","), access_token: accessToken, secret_key: secretKey } }),
+          signal: AbortSignal.timeout(20000),
+        });
+        if (!response.ok) return;
+        const json = (await response.json()) as { data?: Record<string, { current_status?: unknown; logistic?: unknown }> };
+        for (const awb of batch) {
+          const entry = json.data?.[awb];
+          if (typeof entry?.current_status === "string") {
+            statuses[awb] = { status: entry.current_status, courier: typeof entry.logistic === "string" ? entry.logistic : null };
+          }
+        }
+      } catch {
+        // Unanswered batch: its AWBs stay unknown.
+      }
+    }));
+  }
+  return statuses;
+}
+
+/** A shipment the admin cancelled in iThink's dashboard (not an RTO or a return). */
+export const isCancelledStatus = (status: string | undefined) => Boolean(status && /cancel/i.test(status) && !/rto|return/i.test(status));
 
 export interface CourierRate {
   courier: string;

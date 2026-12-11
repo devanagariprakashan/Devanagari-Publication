@@ -1,5 +1,6 @@
 import { createAdminClient } from "@/lib/supabase/admin";
 import { fetchParcels, type Parcel } from "@/lib/parcels";
+import { isCancelledStatus } from "@/lib/ithink";
 
 // Keeps orders.order_status in step with iThink Logistics' live tracking.
 // Orders only move forward (confirmed -> shipped -> delivered); a cancelled shipment never cancels the order.
@@ -61,14 +62,28 @@ async function trackAll(awbs: string[]): Promise<Record<string, ScanRow>> {
   return tracking;
 }
 
-export type SyncResult = { checked: number; updated: number; skipped?: boolean };
+/**
+ * checked: orders looked at; updated: orders moved to shipped/delivered;
+ * cancelled: AWBs iThink reports as cancelled (not changed here, see actions/ithink-cancelled.ts);
+ * unknown: AWBs iThink gave no answer for.
+ */
+export type SyncResult = {
+  checked: number;
+  updated: number;
+  skipped?: boolean;
+  cancelled?: number;
+  unknown?: number;
+  /** iThink's current_status of each AWB it answered for. */
+  statuses?: Record<string, string>;
+};
 
 /** Pulls live status for every order that has an AWB and isn't finished, and updates the ones that moved. */
 export async function syncOrderStatusesFromIthink({
   email,
+  orderId,
   force = false,
-}: { email?: string; force?: boolean } = {}): Promise<SyncResult> {
-  const scope = email ? `email:${email.toLowerCase()}` : "all";
+}: { email?: string; orderId?: string; force?: boolean } = {}): Promise<SyncResult> {
+  const scope = orderId ? `order:${orderId}` : email ? `email:${email.toLowerCase()}` : "all";
   if (!force && Date.now() - (lastRun.get(scope) ?? 0) < MIN_INTERVAL_MS) return { checked: 0, updated: 0, skipped: true };
   lastRun.set(scope, Date.now());
 
@@ -79,6 +94,7 @@ export async function syncOrderStatusesFromIthink({
     .not("awb_number", "is", null)
     .not("order_status", "in", "(delivered,cancelled,payment_failed)");
   if (email) query = query.eq("customer_email", email.toLowerCase());
+  if (orderId) query = query.eq("id", orderId);
   const { data: orders, error } = await query;
   if (error || !orders?.length) return { checked: 0, updated: 0 };
 
@@ -94,12 +110,13 @@ export async function syncOrderStatusesFromIthink({
   const byOrder = new Map<string, Parcel[]>();
   for (const parcel of parcels) byOrder.set(parcel.order_id, [...(byOrder.get(parcel.order_id) ?? []), parcel]);
 
-  const tracking = await trackAll(
-    orders.flatMap((order) => {
-      const own = byOrder.get(order.id as string);
-      return own ? own.filter((p) => p.delivery_status !== "delivered").map((p) => p.awb_number) : [order.awb_number as string];
-    }),
-  );
+  const awbs = orders.flatMap((order) => {
+    const own = byOrder.get(order.id as string);
+    return own ? own.filter((p) => p.delivery_status !== "delivered").map((p) => p.awb_number) : [order.awb_number as string];
+  });
+  const tracking = await trackAll(awbs);
+  const cancelled = awbs.filter((awb) => tracking[awb] && isCancelledStatus(String(tracking[awb].current_status ?? ""))).length;
+  const unknown = awbs.filter((awb) => !tracking[awb]).length;
 
   let updated = 0;
   for (const order of orders) {
@@ -143,5 +160,8 @@ export async function syncOrderStatusesFromIthink({
     const { error: updateError } = await admin.from("orders").update(patch).eq("id", order.id);
     if (!updateError) updated++;
   }
-  return { checked: orders.length, updated };
+  const statuses = Object.fromEntries(
+    Object.entries(tracking).map(([awb, entry]) => [awb, String(entry.current_status ?? "")]),
+  );
+  return { checked: orders.length, updated, cancelled, unknown, statuses };
 }

@@ -36,6 +36,9 @@ import { FilteredStats } from "./FilteredStats";
 import { VerifyPaymentsButton } from "./VerifyPaymentsButton";
 import { RefundControls } from "./RefundControls";
 import { BulkShipButton } from "./BulkShipButton";
+import { CancelledShipmentsButton } from "./CancelledShipmentsButton";
+import { SyncIthinkButton } from "./SyncIthinkButton";
+import { IthinkLiveStatus } from "./IthinkLiveStatus";
 import { BookRefunds } from "./BookRefunds";
 import { refundedTotal } from "@/lib/part-refunds";
 import { getPaymentReason } from "@/actions/payments";
@@ -164,7 +167,8 @@ const STATUS_OPTIONS = [
   { value: "payment_failed", label: "Payment Failed" },
 ];
 
-const PAGE_SIZES = [25, 50, 100];
+// 0 = all orders on one page (can be slow with thousands of rows).
+const PAGE_SIZES = [25, 50, 100, 200, 500, 0];
 
 type DateFilter = "all" | "today" | "7d" | "30d" | "month" | "custom";
 
@@ -398,13 +402,14 @@ export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { or
 
   // Only one page of rows is rendered; thousands at once freeze the browser. Totals, search and export still use every order.
   const filterKey = [selectedStatusTab, paymentFilter, dateFilter, customRange.from, customRange.to, bookFilter, amountFilter, searchQuery, sortBy, pageSize].join("|");
-  const totalPages = Math.max(1, Math.ceil(filteredOrders.length / pageSize));
+  const rowsPerPage = pageSize || Math.max(1, filteredOrders.length);
+  const totalPages = Math.max(1, Math.ceil(filteredOrders.length / rowsPerPage));
   // Changing any filter starts again from page 1.
   const page = Math.min(pageState.key === filterKey ? pageState.page : 1, totalPages);
-  const pageStart = (page - 1) * pageSize;
-  const pageOrders = filteredOrders.slice(pageStart, pageStart + pageSize);
+  const pageStart = (page - 1) * rowsPerPage;
+  const pageOrders = filteredOrders.slice(pageStart, pageStart + rowsPerPage);
   const goToPage = (next: number) => {
-    setPageState({ key: filterKey, page: next });
+    setPageState({ key: filterKey, page: Math.min(Math.max(1, Math.trunc(next) || 1), totalPages) });
     tableRef.current?.scrollIntoView({ block: "start" });
   };
 
@@ -557,6 +562,8 @@ export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { or
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <VerifyPaymentsButton />
+            <SyncIthinkButton />
+            <CancelledShipmentsButton onReady={(ids) => setSelectedIds(new Set(ids))} />
             <button type="button" onClick={exportToCSV} className={btnSecondary}>
               <Download className="mr-2 h-4 w-4" />
               {selectedIds.size > 0 ? `Export selected (${selectedIds.size})` : "Export CSV"}
@@ -1204,7 +1211,7 @@ export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { or
                 >
                   {PAGE_SIZES.map((size) => (
                     <option key={size} value={size}>
-                      {size}
+                      {size || "All"}
                     </option>
                   ))}
                 </select>
@@ -1217,9 +1224,25 @@ export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { or
               >
                 Previous
               </button>
-              <span className="whitespace-nowrap text-xs font-medium">
-                Page {page} of {totalPages}
-              </span>
+              <label className="flex items-center gap-1.5 whitespace-nowrap text-xs font-medium">
+                Page
+                <input
+                  key={`${filterKey}-${page}`}
+                  type="number"
+                  min={1}
+                  max={totalPages}
+                  defaultValue={page}
+                  aria-label="Go to page"
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") goToPage(Number(e.currentTarget.value));
+                  }}
+                  onBlur={(e) => {
+                    if (Number(e.currentTarget.value) !== page) goToPage(Number(e.currentTarget.value));
+                  }}
+                  className="w-14 rounded-md border border-gray-300 bg-white px-2 py-1.5 text-center text-xs font-medium text-gray-700 focus:border-brand-500 focus:outline-none focus:ring-1 focus:ring-brand-500"
+                />
+                of {totalPages}
+              </label>
               <button
                 type="button"
                 onClick={() => goToPage(page + 1)}
@@ -1546,6 +1569,7 @@ function OrderDetailsModal({
                 {order.shipment_status === "partial" ? "Partially shipped" : (order.shipment_status ?? "Unfulfilled")}
               </span>
             </div>
+            {order.shipments?.length || order.awb_number ? <IthinkLiveStatus key={order.id} orderId={order.id} /> : null}
             {order.shipments?.length ? <ParcelList order={order} /> : null}
             {order.shipment_status === "partial" && order.shipment_error && (
               <p className="text-xs text-red-600">Last attempt failed: {order.shipment_error}</p>

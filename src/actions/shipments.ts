@@ -1,9 +1,10 @@
 'use server'
 import { revalidatePath } from 'next/cache'
-import { createIthinkShipment, trackIthinkShipment, getIthinkRates, type ShipmentTracking, type CourierRate } from '@/lib/ithink'
+import { createIthinkShipment, trackIthinkShipment, getIthinkRates, fetchIthinkStatuses, isCancelledStatus, type ShipmentTracking, type CourierRate } from '@/lib/ithink'
 import { createAdminClient } from '@/lib/supabase/admin'
 import { fetchParcels, fetchPartRefunds, parcelCodAmount, resolveSelection, selectionValue, withParcels, type ShippableItem } from '@/lib/parcels'
 import { isAdmin } from '@/lib/require-admin'
+import { syncOrderStatusesFromIthink } from '@/lib/ithink-sync'
 
 export type CreateShipmentResult =
   | { success: true; waybill: string | null; complete: boolean; note?: string }
@@ -65,6 +66,70 @@ export async function checkRatesAction(orderId: string, formData: FormData): Pro
     return { success: true, rates }
   } catch (error) {
     return { error: error instanceof Error ? error.message : 'Could not fetch live rates.' }
+  }
+}
+
+export type SyncIthinkResult =
+  | { success: true; checked: number; updated: number; cancelled: number; unknown: number }
+  | { error: string }
+
+/** The orders page's "Sync with iThink": pulls live status for every open shipment now, not on the next page load. */
+export async function syncWithIthinkAction(): Promise<SyncIthinkResult> {
+  try {
+    if (!(await isAdmin())) return { error: 'Please sign in as an admin.' }
+    if (!process.env.ITHINK_ACCESS_TOKEN?.trim() || !process.env.ITHINK_SECRET_KEY?.trim()) {
+      return { error: 'iThink Logistics API credentials are not configured on the server.' }
+    }
+    const result = await syncOrderStatusesFromIthink({ force: true })
+    revalidatePath('/admin/orders')
+    return { success: true, checked: result.checked, updated: result.updated, cancelled: result.cancelled ?? 0, unknown: result.unknown ?? 0 }
+  } catch (error) {
+    console.error('iThink sync failed', error)
+    return { error: 'Could not sync with iThink. Please try again.' }
+  }
+}
+
+export type OrderLiveStatus = { awb: string; status: string; cancelled: boolean }
+export type SyncOrderResult =
+  | { success: true; changed: boolean; live: OrderLiveStatus[] }
+  | { error: string }
+
+/** Order details: live iThink status of this order's AWBs, saving any move to shipped/delivered. */
+export async function syncOrderWithIthinkAction(orderId: string): Promise<SyncOrderResult> {
+  try {
+    if (!(await isAdmin())) return { error: 'Please sign in as an admin.' }
+    if (typeof orderId !== 'string' || !/^[\w-]{1,64}$/.test(orderId)) return { error: 'Unknown order.' }
+    const admin = createAdminClient()
+    const snapshot = async () => {
+      const { data: order, error } = await admin.from('orders').select('awb_number,order_status').eq('id', orderId).maybeSingle()
+      if (error) throw new Error(error.message)
+      const parcels = await fetchParcels(admin, [orderId])
+      return { order, parcels, key: JSON.stringify([order?.order_status, parcels.map((p) => p.delivery_status)]) }
+    }
+
+    const before = await snapshot()
+    if (!before.order) return { error: 'Order not found.' }
+    const awbs = before.parcels.length ? before.parcels.map((p) => p.awb_number) : before.order.awb_number ? [before.order.awb_number as string] : []
+    if (!awbs.length) return { success: true, changed: false, live: [] }
+
+    const result = await syncOrderStatusesFromIthink({ orderId, force: true })
+    const statuses: Record<string, string> = { ...(result.statuses ?? {}) }
+    // Delivered parcels and finished orders are not part of the sync; ask about them directly.
+    const missing = awbs.filter((awb) => !statuses[awb])
+    if (missing.length) {
+      for (const [awb, entry] of Object.entries(await fetchIthinkStatuses(missing))) statuses[awb] = entry.status
+    }
+
+    const changed = (await snapshot()).key !== before.key
+    if (changed) revalidatePath('/admin/orders')
+    return {
+      success: true,
+      changed,
+      live: awbs.map((awb) => ({ awb, status: statuses[awb] ?? '', cancelled: isCancelledStatus(statuses[awb]) })),
+    }
+  } catch (error) {
+    console.error('iThink order sync failed', error)
+    return { error: 'Could not reach iThink. Please try again.' }
   }
 }
 
