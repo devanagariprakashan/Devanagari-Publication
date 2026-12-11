@@ -248,7 +248,8 @@ export async function bulkShipOrder(
       result = await createIthinkShipment(orderId, dims)
       note = `${courier.courier} does not deliver here, so iThink chose the courier`
     }
-    revalidatePath('/admin/orders')
+    // No revalidatePath here: it re-renders the whole orders table after every single order of a run.
+    // The Ship Selected dialog refreshes the page once, when the run ends.
     const final = shipmentResult(result)
     return 'success' in final && note ? { ...final, note } : final
   } catch (error) {

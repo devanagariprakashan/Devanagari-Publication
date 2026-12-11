@@ -56,6 +56,12 @@ function formatDate(date = new Date()) {
   return `${String(date.getDate()).padStart(2, "0")}-${String(date.getMonth() + 1).padStart(2, "0")}-${date.getFullYear()}`;
 }
 
+// iThink drops non-ASCII characters (e.g. Devanagari titles) and then rejects the product as "Name is Required".
+function asciiSafeName(name: string, fallback: string): string {
+  const stripped = name.replace(/[^\x20-\x7E]/g, "").trim();
+  return stripped || fallback;
+}
+
 function extractWaybill(value: unknown): string | null {
   if (Array.isArray(value)) {
     for (const child of value) { const found = extractWaybill(child); if (found) return found; }
@@ -136,7 +142,7 @@ export async function createIthinkShipment(orderId: string, overrides: ShipmentO
       waybill: "", order: reference, sub_order: "", order_date: formatDate(), total_amount: merchandiseTotal.toFixed(2),
       name: order.customer_name || "Customer", company_name: "", add: order.shipping_address || "", add2: order.landmark || "", add3: "",
       pin: order.pincode || "", city: order.city || "", state: order.state || "", country: "India", phone: order.customer_phone || "", alt_phone: "",
-      email: order.customer_email || "", products: orderItems.map((item, idx) => ({ product_name: item.product_name.trim() || `Book ${idx + 1}`, product_sku: "", product_quantity: String(item.quantity), product_price: Number(item.unit_price).toFixed(2), product_tax_rate: "", product_hsn_code: "", product_discount: "0" })),
+      email: order.customer_email || "", products: orderItems.map((item, idx) => ({ product_name: asciiSafeName(item.product_name, `Book (SKU: ${item.product_sku || `item-${idx + 1}`})`), product_sku: item.product_sku || item.product_name.slice(0, 40), product_quantity: String(item.quantity), product_price: Number(item.unit_price).toFixed(2), product_tax_rate: "", product_hsn_code: "", product_discount: "0" })),
       shipment_length: overrides.length || "10", shipment_width: overrides.width || "10", shipment_height: overrides.height || "10", weight: overrides.weight || "0.5", shipping_charges: shippingCharge.toFixed(2), giftwrap_charges: "0", transaction_charges: "0", total_discount: "0", first_attemp_discount: "0",
       cod_amount: order.payment_method === "cod" ? codAmount.toFixed(2) : "0", payment_mode: order.payment_method === "cod" ? "COD" : "Prepaid", reseller_name: "", eway_bill_number: "", gst_number: "", return_address_id: config.pickupAddressId,
       is_billing_same_as_shipping: "yes",

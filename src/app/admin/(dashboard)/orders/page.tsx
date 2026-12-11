@@ -9,6 +9,9 @@ import { syncPartRefunds } from "@/lib/part-refund-sync";
 import { OrdersManager } from "@/components/admin/OrdersManager";
 import type { Order } from "@/components/admin/OrdersManager";
 
+// Server actions fired from this page (creating shipments) run under this limit too.
+export const maxDuration = 60;
+
 // Supabase returns at most this many rows per request.
 const BATCH_SIZE = 1000;
 
