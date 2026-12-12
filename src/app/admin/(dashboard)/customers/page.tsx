@@ -4,6 +4,8 @@ import { EmptyRow, PageHeader, StatCards } from "@/components/admin/PageHeader";
 import { IndianRupee, Repeat, Search, TrendingUp, Users } from "lucide-react";
 import Link from "next/link";
 import { paymentBucket } from "@/lib/order-payment";
+import { fetchAllRows } from "@/lib/fetch-all";
+import { fetchPartRefunds } from "@/lib/parcels";
 
 type SearchParams = Promise<{ q?: string }>;
 
@@ -25,20 +27,35 @@ function money(n: number) {
 export default async function CustomersPage({ searchParams }: { searchParams: SearchParams }) {
   const { q = "" } = await searchParams;
   const supabase = await createClient();
-  const { data: orders } = await supabase
-    .from("orders")
-    .select("customer_name, customer_email, customer_phone, city, total_amount, order_status, payment_status, payment_method, created_at")
-    .order("created_at", { ascending: false });
+  const orders = await fetchAllRows((from, to) =>
+    supabase
+      .from("orders")
+      .select("id, customer_name, customer_email, customer_phone, city, total_amount, order_status, payment_status, payment_method, created_at")
+      .order("created_at", { ascending: false })
+      .order("id")
+      .range(from, to),
+  );
+
+  const refunds = await fetchPartRefunds(supabase).catch((error) => {
+    console.error(error);
+    return [];
+  });
+  // Money kept: what was paid, less any book-wise refunds.
+  const refunded = new Map<string, number>();
+  for (const refund of refunds) {
+    if (refund.status !== "failed") refunded.set(refund.order_id, (refunded.get(refund.order_id) ?? 0) + Number(refund.amount));
+  }
+  const net = (o: { id: string; total_amount: number | string | null }) => (Number(o.total_amount) || 0) - (refunded.get(o.id) ?? 0);
 
   const byEmail = new Map<string, Customer>();
-  for (const o of orders ?? []) {
+  for (const o of orders) {
     const email = (o.customer_email ?? "").toLowerCase();
     if (!email) continue;
     const counts = paymentBucket(o) === "paid";
     const existing = byEmail.get(email);
     if (existing) {
       existing.orders += 1;
-      if (counts) existing.spent += Number(o.total_amount) || 0;
+      if (counts) existing.spent += net(o);
     } else {
       byEmail.set(email, {
         email,
@@ -46,7 +63,7 @@ export default async function CustomersPage({ searchParams }: { searchParams: Se
         phone: o.customer_phone ?? "—",
         city: o.city ?? "—",
         orders: 1,
-        spent: counts ? Number(o.total_amount) || 0 : 0,
+        spent: counts ? net(o) : 0,
         lastOrder: o.created_at,
       });
     }

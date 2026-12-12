@@ -1,5 +1,6 @@
 import { createAdminClient } from "@/lib/supabase/admin";
 import { fetchParcels, type Parcel } from "@/lib/parcels";
+import { fetchAllRows } from "@/lib/fetch-all";
 import { isCancelledStatus } from "@/lib/ithink";
 
 // Keeps orders.order_status in step with iThink Logistics' live tracking.
@@ -8,6 +9,8 @@ import { isCancelledStatus } from "@/lib/ithink";
 type ScanRow = Record<string, unknown>;
 
 const BATCH_SIZE = 10;
+// Batches asked at once, so a large number of parcels still finishes within the server's time limit.
+const PARALLEL = 5;
 // Opening the orders page triggers a sync, but never more than once a minute per scope (admin = all orders, customer = their email).
 const MIN_INTERVAL_MS = 60 * 1000;
 const lastRun = new Map<string, number>();
@@ -52,12 +55,11 @@ function timesFrom(entry: ScanRow) {
 
 async function trackAll(awbs: string[]): Promise<Record<string, ScanRow>> {
   const tracking: Record<string, ScanRow> = {};
-  for (let i = 0; i < awbs.length; i += BATCH_SIZE) {
-    try {
-      Object.assign(tracking, await fetchTracking(awbs.slice(i, i + BATCH_SIZE)));
-    } catch {
-      // iThink unreachable for this batch — try again on the next sync
-    }
+  for (let i = 0; i < awbs.length; i += BATCH_SIZE * PARALLEL) {
+    const batches = Array.from({ length: PARALLEL }, (_, n) => awbs.slice(i + n * BATCH_SIZE, i + (n + 1) * BATCH_SIZE)).filter((batch) => batch.length);
+    const results = await Promise.allSettled(batches.map(fetchTracking));
+    // A batch iThink did not answer is tried again on the next sync.
+    for (const result of results) if (result.status === "fulfilled") Object.assign(tracking, result.value);
   }
   return tracking;
 }
@@ -88,15 +90,22 @@ export async function syncOrderStatusesFromIthink({
   lastRun.set(scope, Date.now());
 
   const admin = createAdminClient();
-  let query = admin
-    .from("orders")
-    .select("id, awb_number, shipment_status, order_status, created_at, confirmed_at, shipped_at, delivered_at")
-    .not("awb_number", "is", null)
-    .not("order_status", "in", "(delivered,cancelled,payment_failed)");
-  if (email) query = query.eq("customer_email", email.toLowerCase());
-  if (orderId) query = query.eq("id", orderId);
-  const { data: orders, error } = await query;
-  if (error || !orders?.length) return { checked: 0, updated: 0 };
+  const orders = await fetchAllRows((from, to) => {
+    let query = admin
+      .from("orders")
+      .select("id, awb_number, shipment_status, order_status, created_at, confirmed_at, shipped_at, delivered_at")
+      .not("awb_number", "is", null)
+      .not("order_status", "in", "(delivered,cancelled,payment_failed)")
+      .order("id")
+      .range(from, to);
+    if (email) query = query.eq("customer_email", email.toLowerCase());
+    if (orderId) query = query.eq("id", orderId);
+    return query;
+  }).catch((readError) => {
+    console.error("iThink status sync skipped", readError);
+    return null;
+  });
+  if (!orders?.length) return { checked: 0, updated: 0 };
 
   // Orders sent in parcels are judged on all of them. If parcels can't be read, nothing is changed: going by the
   // first AWB alone could mark a half-sent order as delivered.

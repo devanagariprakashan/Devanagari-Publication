@@ -22,6 +22,8 @@ import { createClient } from "@/lib/supabase/server";
 import { btnPrimary, btnSecondary, card, tableTd, tableTh } from "@/components/admin/ui";
 import { SalesChart, type SalesDay } from "@/components/admin/DashboardCharts";
 import { paymentBucket } from "@/lib/order-payment";
+import { fetchAllRows } from "@/lib/fetch-all";
+import { fetchPartRefunds } from "@/lib/parcels";
 
 const SECONDARY_STATS = [
   { label: "Categories", table: "categories", icon: Folder, href: "/admin/categories", tone: "bg-emerald-100 text-emerald-700" },
@@ -77,52 +79,67 @@ export default async function AdminDashboardPage({ searchParams }: { searchParam
   const rangeDays = RANGES.includes(Number(range)) ? Number(range) : 7;
   const supabase = await createClient();
 
-  const [ordersRes, unreadInquiriesRes, booksRes, outOfStockRes, toShipRes, secondaryCounts, itemsRes] = await Promise.all([
-    supabase
-      .from("orders")
-      .select("id, order_number, customer_name, customer_email, total_amount, order_status, payment_status, payment_method, created_at")
-      .order("created_at", { ascending: false }),
+  const [orders, unreadInquiriesRes, booksRes, outOfStockRes, secondaryCounts, items, refunds] = await Promise.all([
+    fetchAllRows((from, to) =>
+      supabase
+        .from("orders")
+        .select("id, order_number, customer_name, customer_email, total_amount, order_status, payment_status, payment_method, created_at, shipment_status, awb_number, is_preorder")
+        .order("created_at", { ascending: false })
+        .order("id")
+        .range(from, to),
+    ),
     supabase.from("inquiries").select("id", { count: "exact", head: true }).eq("status", "unread"),
     supabase.from("books").select("created_at"),
     supabase.from("books").select("id", { count: "exact", head: true }).eq("in_stock", false),
-    supabase
-      .from("orders")
-      .select("id", { count: "exact", head: true })
-      .in("order_status", ["pending", "confirmed"])
-      .neq("shipment_status", "created"),
     Promise.all(
       SECONDARY_STATS.map(async (def) => {
         const { count } = await supabase.from(def.table).select("id", { count: "exact", head: true });
         return { ...def, value: count ?? 0 };
       }),
     ),
-    supabase.from("order_items").select("product_name, quantity, orders(order_status)"),
+    fetchAllRows((from, to) => supabase.from("order_items").select("product_name, quantity, orders(order_status)").order("id").range(from, to)),
+    fetchPartRefunds(supabase).catch((error) => {
+      console.error(error);
+      return [];
+    }),
   ]);
 
-  const orders = ordersRes.data ?? [];
   const books = booksRes.data ?? [];
   const totalBooks = books.length;
   const unreadInquiries = unreadInquiriesRes.count ?? 0;
   const outOfStock = outOfStockRes.count ?? 0;
-  const toShip = toShipRes.count ?? 0;
+  // Same rule as "To Dispatch" on the Orders page: paid or COD, not booked yet, pre-orders on hold left out.
+  const toShip = orders.filter(
+    (o) =>
+      (o.order_status === "confirmed" || o.shipment_status === "partial") &&
+      !o.payment_status?.startsWith("refund") &&
+      !o.is_preorder &&
+      (o.shipment_status === "partial" || !o.awb_number)
+  ).length;
 
   const now = new Date();
   const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
   const startOfLastMonth = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+  // Money kept: what was paid, less any book-wise refunds.
+  const refunded = new Map<string, number>();
+  for (const refund of refunds) {
+    if (refund.status !== "failed") refunded.set(refund.order_id, (refunded.get(refund.order_id) ?? 0) + Number(refund.amount));
+  }
+  const net = (o: { id: string; total_amount: number | string | null }) => (Number(o.total_amount) || 0) - (refunded.get(o.id) ?? 0);
   // Revenue is money actually received; unpaid orders are totalled separately.
   const paidOrders = orders.filter((o) => paymentBucket(o) === "paid");
   const pendingPayments = orders.filter((o) => paymentBucket(o) === "pending");
-  const totalRevenue = paidOrders.reduce((sum, o) => sum + Number(o.total_amount), 0);
+  const totalRevenue = paidOrders.reduce((sum, o) => sum + net(o), 0);
   const pendingAmount = pendingPayments.reduce((sum, o) => sum + Number(o.total_amount), 0);
   const monthRevenue = paidOrders
     .filter((o) => new Date(o.created_at) >= startOfMonth)
-    .reduce((sum, o) => sum + Number(o.total_amount), 0);
+    .reduce((sum, o) => sum + net(o), 0);
   const lastMonthRevenue = paidOrders
     .filter((o) => {
       const d = new Date(o.created_at);
       return d >= startOfLastMonth && d < startOfMonth;
     })
-    .reduce((sum, o) => sum + Number(o.total_amount), 0);
+    .reduce((sum, o) => sum + net(o), 0);
   const monthChange = lastMonthRevenue > 0 ? ((monthRevenue - lastMonthRevenue) / lastMonthRevenue) * 100 : monthRevenue > 0 ? 100 : 0;
 
   const firstOrderByCustomer = new Map<string, Date>();
@@ -137,7 +154,7 @@ export default async function AdminDashboardPage({ searchParams }: { searchParam
   for (const o of paidOrders) {
     const key = dayKey(new Date(o.created_at));
     const entry = revenueByDay.get(key) ?? { revenue: 0, orders: 0 };
-    entry.revenue += Number(o.total_amount);
+    entry.revenue += net(o);
     entry.orders += 1;
     revenueByDay.set(key, entry);
   }
@@ -157,7 +174,7 @@ export default async function AdminDashboardPage({ searchParams }: { searchParam
 
   type ItemRow = { product_name: string; quantity: number; orders: { order_status: string } | { order_status: string }[] | null };
   const unitsByBook = new Map<string, number>();
-  for (const item of (itemsRes.data ?? []) as unknown as ItemRow[]) {
+  for (const item of items as unknown as ItemRow[]) {
     const order = Array.isArray(item.orders) ? item.orders[0] : item.orders;
     if (!order || order.order_status === "cancelled" || order.order_status === "payment_failed") continue;
     unitsByBook.set(item.product_name, (unitsByBook.get(item.product_name) ?? 0) + (item.quantity || 1));
@@ -229,7 +246,7 @@ export default async function AdminDashboardPage({ searchParams }: { searchParam
   ];
 
   const quickStats = [
-    { href: "/admin/orders", icon: Truck, label: "Orders to ship", value: toShip, hint: "Confirmed, no shipment yet", tone: "bg-rose-100 text-rose-600" },
+    { href: "/admin/orders", icon: Truck, label: "Orders to ship", value: toShip, hint: "Ready now, pre-orders on hold not counted", tone: "bg-rose-100 text-rose-600" },
     { href: "/admin/books?stock=out", icon: PackageX, label: "Out of stock books", value: outOfStock, hint: "Customers can't order these", tone: "bg-amber-100 text-amber-600" },
     { href: "/admin/inquiries", icon: MessageSquare, label: "Unread inquiries", value: unreadInquiries, hint: "Waiting for a reply", tone: "bg-blue-100 text-blue-600" },
   ];
