@@ -101,7 +101,7 @@ export function BookRefunds({ order }: { order: Order }) {
         <div className="fixed inset-0 z-[90] flex items-center justify-center bg-black/50 p-4" onClick={(e) => e.stopPropagation()}>
           <div role="dialog" aria-modal="true" aria-label="Refund a book" className="max-h-[85vh] w-full max-w-md overflow-y-auto rounded-lg bg-white p-6 text-left shadow-xl">
             <h3 className="text-base font-semibold text-gray-900">Refund a book</h3>
-            <p className="mt-1 text-xs text-gray-500">
+            <p className="mt-1 text-xs text-gray-700">
               {order.order_number} · {order.customer_name ?? "Guest"}. Choose how many copies to refund.
             </p>
 
@@ -110,7 +110,7 @@ export function BookRefunds({ order }: { order: Order }) {
                 <li key={item.id} className="flex items-center justify-between gap-3 py-2.5">
                   <div className="min-w-0">
                     <p className="text-sm font-medium text-gray-900">{item.product_name}</p>
-                    <p className="text-xs text-gray-500">{money(item.unit_price)} each</p>
+                    <p className="text-xs text-gray-700">{money(item.unit_price)} each</p>
                   </div>
                   <select
                     aria-label={`Copies to refund of ${item.product_name}`}
@@ -133,7 +133,7 @@ export function BookRefunds({ order }: { order: Order }) {
                 <span>Refund amount</span>
                 <span>{money(chosen ? amount : 0)}</span>
               </div>
-              <p className="mt-1 text-xs text-gray-500">
+              <p className="mt-1 text-xs text-gray-700">
                 {chosen && refundsEverything(order, selection)
                   ? "No book is left, so the whole remaining amount (with shipping) is returned and the order is cancelled."
                   : "Book price less its share of any coupon. Shipping is not returned. The refunded copies will not be shipped."}

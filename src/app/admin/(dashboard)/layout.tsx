@@ -36,7 +36,7 @@ export default async function AdminDashboardLayout({
 
   return (
     <AdminSidebarProvider>
-      <div className="min-h-screen bg-stone-50">
+      <div className="admin-theme min-h-screen bg-stone-50">
         <AdminSidebar />
         <div className="lg:pl-64">
           <AdminHeader email={user.email ?? undefined} unreadInquiries={unreadInquiries ?? 0} />

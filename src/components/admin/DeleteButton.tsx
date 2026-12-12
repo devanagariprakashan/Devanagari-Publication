@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState, useTransition } from "react";
-import { AlertTriangle } from "lucide-react";
+import { AlertTriangle, Trash2 } from "lucide-react";
 import type { ActionResult } from "@/actions/books";
 import { btnDanger, btnSecondary } from "./ui";
 
@@ -11,12 +11,15 @@ export function DeleteButton({
   label = "Delete",
   itemName,
   confirmMessage = "This cannot be undone.",
+  iconOnly = false,
 }: {
   action: (id: string) => Promise<ActionResult>;
   id: string;
   label?: string;
   itemName?: string;
   confirmMessage?: string;
+  /** A small trash button, for tight table rows. */
+  iconOnly?: boolean;
 }) {
   const [isPending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
@@ -44,8 +47,19 @@ export function DeleteButton({
 
   return (
     <div>
-      <button type="button" onClick={() => setOpen(true)} disabled={isPending} className={btnDanger}>
-        {isPending ? "Deleting..." : label}
+      <button
+        type="button"
+        onClick={() => setOpen(true)}
+        disabled={isPending}
+        aria-label={iconOnly ? `${label} ${itemName ?? ""}`.trim() : undefined}
+        title={iconOnly ? label : undefined}
+        className={
+          iconOnly
+            ? "inline-flex cursor-pointer items-center justify-center rounded-lg border border-red-200 bg-white p-2 text-red-600 transition hover:bg-red-600 hover:text-white disabled:opacity-60"
+            : btnDanger
+        }
+      >
+        {iconOnly ? <Trash2 className="h-3.5 w-3.5" /> : isPending ? "Deleting..." : label}
       </button>
       {error && <p role="alert" className="mt-1 max-w-[16rem] text-xs text-red-700">{error}</p>}
 

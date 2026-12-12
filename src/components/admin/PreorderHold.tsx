@@ -24,10 +24,10 @@ export function PreorderHold({
 
   return (
     <div className="space-y-1.5">
-      <span className="inline-flex items-center gap-1 whitespace-nowrap rounded bg-amber-50 px-1.5 py-0.5 text-xs font-semibold text-amber-700">
+      <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-amber-50 px-2.5 py-0.5 text-xs font-semibold text-amber-800">
         <Clock className="h-3 w-3" /> Pre-order
       </span>
-      {label && <p className="whitespace-nowrap text-[11px] text-amber-700">Ships {label}</p>}
+      {label && <p className="whitespace-nowrap text-xs font-medium text-amber-800">Ships {label}</p>}
       <div>
         <button
           type="button"
@@ -40,12 +40,12 @@ export function PreorderHold({
               else onReleased();
             })
           }
-          className="whitespace-nowrap rounded-md bg-amber-500 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-amber-600 disabled:opacity-60"
+          className="cursor-pointer whitespace-nowrap rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-xs font-semibold text-amber-800 transition hover:bg-amber-100 disabled:opacity-60"
         >
           {isPending ? "Releasing..." : "Release for shipping"}
         </button>
       </div>
-      {error && <p className="max-w-[220px] text-[11px] text-red-600">{error}</p>}
+      {error && <p className="max-w-[220px] text-xs text-red-600">{error}</p>}
     </div>
   );
 }

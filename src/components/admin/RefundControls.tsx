@@ -86,7 +86,7 @@ export function RefundControls({ order, onChange }: { order: Order; onChange: (v
                 <p className="mt-1 text-sm text-gray-600">
                   {order.order_number} · {order.customer_name ?? "Guest"} · {units} {units === 1 ? "book" : "books"}
                 </p>
-                <p className="mt-2 text-sm text-gray-500">
+                <p className="mt-2 text-sm text-gray-700">
                   The whole order is cancelled and the full amount goes back to the customer through PayU. This cannot be undone.
                 </p>
               </div>

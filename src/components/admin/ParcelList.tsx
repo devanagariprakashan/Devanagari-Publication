@@ -15,7 +15,7 @@ export function ParcelList({ order, compact = false }: { order: ShippableOrder; 
             <Truck className="h-3 w-3" />
             {parcel.awb_number}
           </div>
-          <p className="text-[11px] text-gray-500">
+          <p className="text-xs text-gray-700">
             Parcel {index + 1} · {PARCEL_STATUS_LABELS[parcel.delivery_status]}
             {Number(parcel.cod_amount) > 0 ? ` · COD ₹${parcel.cod_amount}` : ""}
           </p>

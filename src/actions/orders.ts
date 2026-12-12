@@ -7,6 +7,7 @@ import { syncRefundStatuses } from '@/lib/refund-sync'
 import { syncOrderStatusesFromIthink } from '@/lib/ithink-sync'
 import { fetchParcels, fetchPartRefunds, withParcels } from '@/lib/parcels'
 import { syncPartRefunds } from '@/lib/part-refund-sync'
+import { isAdmin } from '@/lib/require-admin'
 import type { ActionResult } from './books'
 
 const STATUS_TIMESTAMP_COLUMN: Record<string, string> = {
@@ -107,6 +108,62 @@ export type DeliveryAddress = { address: string; landmark: string; city: string;
 
 const cleanText = (value: unknown) => (typeof value === 'string' ? value.replace(/\s+/g, ' ').trim() : '')
 
+/** Cleans and checks an address typed by a customer or an admin. */
+function parseAddress(input: DeliveryAddress): { error: string } | { address: DeliveryAddress } {
+  const next: DeliveryAddress = {
+    address: cleanText(input?.address),
+    landmark: cleanText(input?.landmark),
+    city: cleanText(input?.city),
+    state: cleanText(input?.state),
+    pincode: cleanText(input?.pincode),
+  }
+  // The courier rejects very short addresses.
+  if (next.address.replace(/ /g, '').length < 10 || next.address.length > 300) {
+    return { error: 'Please enter the full address (house, street and area).' }
+  }
+  if (next.landmark.length > 150) return { error: 'Landmark is too long.' }
+  if (next.city.length < 2 || next.city.length > 80) return { error: 'Please enter the city.' }
+  if (next.state.length < 2 || next.state.length > 80) return { error: 'Please enter the state.' }
+  if (!/^\d{6}$/.test(next.pincode)) return { error: 'Please enter a valid 6-digit pincode.' }
+  return { address: next }
+}
+
+const addressColumns = (next: DeliveryAddress) => ({
+  shipping_address: next.address,
+  landmark: next.landmark || null,
+  city: next.city,
+  state: next.state,
+  pincode: next.pincode,
+})
+
+/** Admin correction of any order's delivery address, until a shipment exists. */
+export async function adminUpdateOrderAddress(
+  orderId: string,
+  input: DeliveryAddress,
+): Promise<{ error: string } | { success: true; address: DeliveryAddress }> {
+  if (!(await isAdmin())) return { error: 'Please sign in as an admin.' }
+  if (typeof orderId !== 'string' || !orderId) return { error: 'Order not found.' }
+  const parsed = parseAddress(input)
+  if ('error' in parsed) return parsed
+
+  // Same guard as the customer's edit: a booked parcel keeps the address it was booked with.
+  const { data: changed, error } = await createAdminClient()
+    .from('orders')
+    .update(addressColumns(parsed.address))
+    .eq('id', orderId)
+    .in('order_status', ['pending', 'confirmed'])
+    .in('shipment_status', ['pending', 'failed'])
+    .is('awb_number', null)
+    .select('id')
+  if (error) {
+    console.error('Admin address update failed', error)
+    return { error: 'Could not save the address. Please try again.' }
+  }
+  if (!changed?.length) return { error: 'This order is already being shipped or is closed, so the address cannot be changed.' }
+  revalidatePath('/admin/orders')
+  return { success: true, address: parsed.address }
+}
+
 /** Lets a signed-in customer correct the delivery address of their own order until a shipment exists. */
 export async function updateOrderAddress(
   orderId: string,
@@ -118,21 +175,9 @@ export async function updateOrderAddress(
   if (!email) return { error: 'Please log in again to change the address.' }
   if (typeof orderId !== 'string' || !orderId) return { error: 'Order not found.' }
 
-  const next: DeliveryAddress = {
-    address: cleanText(input?.address),
-    landmark: cleanText(input?.landmark),
-    city: cleanText(input?.city),
-    state: cleanText(input?.state),
-    pincode: cleanText(input?.pincode),
-  }
-  // The courier rejects very short addresses.
-  if (next.address.replace(/ /g, '').length < 10 || next.address.length > 300) {
-    return { error: 'Please enter your full address (house, street and area).' }
-  }
-  if (next.landmark.length > 150) return { error: 'Landmark is too long.' }
-  if (next.city.length < 2 || next.city.length > 80) return { error: 'Please enter your city.' }
-  if (next.state.length < 2 || next.state.length > 80) return { error: 'Please enter your state.' }
-  if (!/^\d{6}$/.test(next.pincode)) return { error: 'Please enter a valid 6-digit pincode.' }
+  const parsed = parseAddress(input)
+  if ('error' in parsed) return parsed
+  const next = parsed.address
 
   const admin = createAdminClient()
   const { data: order } = await admin
@@ -147,13 +192,7 @@ export async function updateOrderAddress(
   // The conditions sit in the update itself, so a shipment started a moment ago still blocks the change.
   const { data: changed, error } = await admin
     .from('orders')
-    .update({
-      shipping_address: next.address,
-      landmark: next.landmark || null,
-      city: next.city,
-      state: next.state,
-      pincode: next.pincode,
-    })
+    .update(addressColumns(next))
     .eq('id', orderId)
     .eq('customer_email', email)
     .in('order_status', ['pending', 'confirmed'])

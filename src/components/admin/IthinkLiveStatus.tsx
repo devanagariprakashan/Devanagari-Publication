@@ -72,21 +72,21 @@ export function IthinkLiveStatus({ orderId }: { orderId: string }) {
           disabled={busy || result === null}
           aria-label="Sync this order with iThink"
           title="Sync with iThink"
-          className="rounded p-1 text-gray-500 hover:bg-gray-200 hover:text-gray-800 disabled:opacity-50"
+          className="rounded p-1 text-gray-700 hover:bg-gray-200 hover:text-gray-800 disabled:opacity-50"
         >
           {busy || result === null ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
         </button>
       </div>
 
       {result === null ? (
-        <p className="mt-1 text-gray-500">Checking with iThink...</p>
+        <p className="mt-1 text-gray-700">Checking with iThink...</p>
       ) : "error" in result ? (
         <p className="mt-1 text-red-600">{result.error}</p>
       ) : (
         <ul className="mt-1 space-y-0.5">
           {live.map((l) => (
             <li key={l.awb} className="flex items-center justify-between gap-2">
-              <span className="font-mono text-gray-500">{l.awb}</span>
+              <span className="font-mono text-gray-700">{l.awb}</span>
               <span className={l.cancelled ? "font-semibold text-red-700" : "font-medium text-gray-900"}>{l.status || "No update yet"}</span>
             </li>
           ))}

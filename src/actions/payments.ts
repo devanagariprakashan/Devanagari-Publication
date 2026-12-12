@@ -92,3 +92,30 @@ export async function verifyPaymentsBatch(cursor: string | null): Promise<Verify
     return { error: 'Could not check with PayU right now. Please try again.' }
   }
 }
+
+/** Asks PayU about one unpaid order, and marks it paid if the money was captured. Admin only. */
+export async function verifyOrderPayment(orderId: string): Promise<{ error: string } | { paid: boolean; message: string }> {
+  try {
+    if (!(await isAdmin())) return { error: 'Please sign in as an admin.' }
+    if (typeof orderId !== 'string' || !orderId) return { error: 'Order not found.' }
+    const { data, error } = await unpaidOrdersQuery().eq('id', orderId)
+    if (error) throw error
+    const orders = (data ?? []) as UnpaidOrder[]
+    if (!orders.length) return { paid: false, message: 'Nothing to check: the order is too new, already paid or closed.' }
+
+    const result = await checkWithPayu(orders)
+    if (result.paid.length) {
+      const siteUrl = process.env.NEXT_PUBLIC_SITE_URL?.trim().replace(/\/+$/, '') || `https://${(await headers()).get('host')}`
+      after(async () => {
+        await sendOrderConfirmation(orderId, siteUrl)
+      })
+      return { paid: true, message: 'Payment received.' }
+    }
+    if (result.review.length) return { paid: false, message: 'PayU shows a payment that does not match this order. Check it in the PayU dashboard.' }
+    if (result.inProgress) return { paid: false, message: 'The bank is still processing it. Check again later.' }
+    return { paid: false, message: 'PayU has not received a payment for this order.' }
+  } catch (error) {
+    console.error('Checking one payment failed', error)
+    return { error: 'Could not check with PayU right now. Please try again.' }
+  }
+}

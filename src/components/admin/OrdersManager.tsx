@@ -27,6 +27,9 @@ import {
   ArrowDownRight,
   SlidersHorizontal,
   PackageSearch,
+  User,
+  Home,
+  Package,
 } from "lucide-react";
 import { updateOrderStatus, deleteOrder } from "@/actions/orders";
 import { paymentBucket } from "@/lib/order-payment";
@@ -45,6 +48,9 @@ import { getPaymentReason } from "@/actions/payments";
 import { WhatsAppIcon } from "@/components/icons/WhatsAppIcon";
 import { CreateShipmentButton } from "./CreateShipmentButton";
 import { ParcelList } from "./ParcelList";
+import { CopyButton, CustomerHistory, UnpaidActions, customerOrders, isUnpaidOnline } from "./OrderExtras";
+import DeliveryAddressCard from "@/components/account/DeliveryAddressCard";
+import { adminUpdateOrderAddress, type DeliveryAddress } from "@/actions/orders";
 import { hasUnshipped, orderAwbs, type Parcel, type PartRefund } from "@/lib/parcels";
 import { PreorderHold } from "./PreorderHold";
 import { TrackShipmentButton } from "./TrackShipmentButton";
@@ -250,9 +256,17 @@ export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { or
     const unpaid = orders.filter((o) => paymentBucket(o) === "pending");
     const paidRevenue = paid.reduce((sum, o) => sum + (Number(o.total_amount) || 0) - refundedTotal(o), 0);
     const pendingAmount = unpaid.reduce((sum, o) => sum + (Number(o.total_amount) || 0), 0);
-    const pendingOrders = orders.filter(
-      (o) => o.order_status === "pending" || o.order_status === "confirmed"
-    ).length;
+    // Unpaid online orders stay "pending" and are not to be dispatched. COD orders start as "confirmed".
+    const unsent = orders.filter(
+      (o) =>
+        (o.order_status === "confirmed" || o.shipment_status === "partial") &&
+        !o.payment_status?.startsWith("refund") &&
+        hasUnshipped(o)
+    );
+    const heldPreorders = unsent.filter((o) => o.is_preorder).length;
+    const toDispatch = unsent.length - heldPreorders;
+    // Booked with the courier but not picked up yet: it turns "shipped" only after the courier's first scan.
+    const awaitingPickup = orders.filter((o) => o.order_status === "confirmed" && o.awb_number).length;
     const shippedOrders = orders.filter((o) => o.order_status === "shipped").length;
     const deliveredOrders = orders.filter((o) => o.order_status === "delivered").length;
 
@@ -262,7 +276,9 @@ export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { or
       paidCount: paid.length,
       pendingAmount,
       pendingPaymentCount: unpaid.length,
-      pendingOrders,
+      toDispatch,
+      heldPreorders,
+      awaitingPickup,
       shippedOrders,
       deliveredOrders,
     };
@@ -573,7 +589,7 @@ export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { or
       </div>
 
       {/* KPI cards */}
-      <div className="grid grid-cols-2 gap-4 lg:grid-cols-3 2xl:grid-cols-6">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 xl:grid-cols-7">
         {[
           {
             label: "Paid Revenue",
@@ -583,7 +599,7 @@ export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { or
             tile: "bg-rose-100 text-rose-600",
             sub:
               trends.change === null ? (
-                <span className="whitespace-nowrap text-gray-400">{stats.paidCount} paid orders</span>
+                <span className="whitespace-nowrap text-gray-600">{stats.paidCount} paid orders</span>
               ) : (
                 <span className={`inline-flex items-center gap-0.5 whitespace-nowrap font-medium ${trends.change < 0 ? "text-red-600" : "text-green-600"}`}>
                   {trends.change < 0 ? <ArrowDownRight className="h-3.5 w-3.5 shrink-0" /> : <ArrowUpRight className="h-3.5 w-3.5 shrink-0" />}
@@ -597,7 +613,7 @@ export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { or
             icon: AlertCircle,
             bg: "from-orange-50 to-white",
             tile: "bg-orange-100 text-orange-600",
-            sub: <span className="text-gray-400">{stats.pendingPaymentCount} orders pending</span>,
+            sub: <span className="text-gray-600">{stats.pendingPaymentCount} orders pending</span>,
           },
           {
             label: "Total Orders",
@@ -605,15 +621,23 @@ export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { or
             icon: ShoppingBag,
             bg: "from-blue-50 to-white",
             tile: "bg-blue-100 text-blue-600",
-            sub: <span className="text-gray-400">All time</span>,
+            sub: <span className="text-gray-600">All time</span>,
           },
           {
-            label: "Pending",
-            value: String(stats.pendingOrders),
+            label: "To Dispatch",
+            value: String(stats.toDispatch),
             icon: Clock,
             bg: "from-amber-50 to-white",
             tile: "bg-amber-100 text-amber-600",
-            sub: <span className="text-gray-400">Needs dispatch</span>,
+            sub: <span className="text-gray-600">{stats.heldPreorders > 0 ? `+ ${stats.heldPreorders} pre-orders on hold` : "Ready to ship"}</span>,
+          },
+          {
+            label: "Awaiting Pickup",
+            value: String(stats.awaitingPickup),
+            icon: Package,
+            bg: "from-cyan-50 to-white",
+            tile: "bg-cyan-100 text-cyan-700",
+            sub: <span className="text-gray-600">Booked, courier not collected</span>,
           },
           {
             label: "Shipped",
@@ -621,7 +645,7 @@ export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { or
             icon: Truck,
             bg: "from-emerald-50 to-white",
             tile: "bg-emerald-100 text-emerald-600",
-            sub: <span className="text-gray-400">In transit</span>,
+            sub: <span className="text-gray-600">In transit</span>,
           },
           {
             label: "Delivered",
@@ -630,7 +654,7 @@ export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { or
             bg: "from-violet-50 to-white",
             tile: "bg-violet-100 text-violet-600",
             sub: (
-              <span className="text-gray-400">
+              <span className="text-gray-600">
                 {stats.totalOrders > 0 ? `${Math.round((stats.deliveredOrders / stats.totalOrders) * 100)}% of all orders` : "0%"}
               </span>
             ),
@@ -640,17 +664,17 @@ export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { or
           return (
             <div
               key={kpi.label}
-              className={`${card} bg-gradient-to-br ${kpi.bg} p-4`}
+              className={`${card} min-w-0 bg-gradient-to-br ${kpi.bg} p-3`}
             >
               {/* The value gets the full card width, so large amounts are never cut off */}
-              <div className="flex items-center gap-3">
-                <div className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${kpi.tile}`}>
-                  <Icon className="h-5 w-5" />
+              <div className="flex items-center gap-2">
+                <div className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${kpi.tile}`}>
+                  <Icon className="h-4 w-4" />
                 </div>
-                <p className="min-w-0 text-sm leading-tight text-gray-600">{kpi.label}</p>
+                <p className="min-w-0 text-xs font-medium leading-tight text-gray-700">{kpi.label}</p>
               </div>
-              <p className="mt-3 text-lg font-bold tabular-nums text-gray-900 [overflow-wrap:anywhere] sm:text-2xl">{kpi.value}</p>
-              <p className="mt-1 text-xs">{kpi.sub}</p>
+              <p className="mt-2.5 text-lg font-bold tabular-nums text-gray-900 [overflow-wrap:anywhere] 2xl:text-xl">{kpi.value}</p>
+              <p className="mt-0.5 text-xs leading-snug">{kpi.sub}</p>
             </div>
           );
         })}
@@ -884,7 +908,7 @@ export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { or
         <div className="overflow-x-auto">
           <table className="w-full border-collapse text-left">
             <thead>
-              <tr className="whitespace-nowrap border-b border-gray-200 bg-gray-50 text-xs font-semibold uppercase tracking-wider text-gray-500">
+              <tr className="whitespace-nowrap border-b border-gray-200 bg-gray-50 text-xs font-semibold uppercase tracking-wider text-gray-700">
                 <th className="w-8 px-2 py-3">
                   <input
                     type="checkbox"
@@ -921,8 +945,8 @@ export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { or
                   .toUpperCase();
 
                 return (
-                  <tr key={order.id} className={selectedIds.has(order.id) ? "bg-rose-50/50" : "transition hover:bg-rose-50/30"}>
-                    <td className="w-8 px-2 py-3 align-top">
+                  <tr key={order.id} className={selectedIds.has(order.id) ? "bg-rose-50/50" : "transition hover:bg-gray-50"}>
+                    <td className="w-8 px-2 py-4 align-top">
                       <input
                         type="checkbox"
                         checked={selectedIds.has(order.id)}
@@ -932,7 +956,7 @@ export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { or
                       />
                     </td>
                     {/* Order number */}
-                    <td className="px-2 py-3 align-top">
+                    <td className="px-2 py-4 align-top">
                       <div className="space-y-1">
                         <div className="flex items-center gap-1.5">
                           <span className="whitespace-nowrap rounded bg-gray-100 px-2 py-0.5 font-mono text-xs font-semibold text-gray-900">
@@ -942,7 +966,7 @@ export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { or
                             type="button"
                             onClick={() => handleCopy(order.order_number, order.id)}
                             title="Copy order number"
-                            className="rounded p-1 text-gray-400 hover:bg-gray-200 hover:text-gray-700"
+                            className="rounded p-1 text-gray-600 hover:bg-gray-200 hover:text-gray-700"
                           >
                             {copiedId === order.id ? (
                               <Check className="h-3 w-3 text-emerald-600" />
@@ -967,7 +991,7 @@ export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { or
                           <div className="font-medium text-gray-700">
                             {new Date(order.created_at).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}
                           </div>
-                          <div className="mt-0.5 text-gray-400">
+                          <div className="mt-0.5 text-gray-600">
                             {new Date(order.created_at).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" })}
                           </div>
                         </div>
@@ -975,7 +999,7 @@ export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { or
                     </td>
 
                     {/* Customer */}
-                    <td className="px-2 py-3 align-top">
+                    <td className="px-2 py-4 align-top">
                       <div className="flex items-start gap-2">
                         <div className="hidden h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gray-200 text-xs font-semibold text-gray-600 2xl:flex">
                           {initials}
@@ -984,14 +1008,14 @@ export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { or
                           <p className="truncate font-medium text-gray-900">
                             {order.customer_name ?? "Guest"}
                           </p>
-                          <p className="truncate text-xs text-gray-500">
+                          <p className="truncate text-xs text-gray-700">
                             {order.customer_email ?? "No email"}
                           </p>
                           <div className="flex items-center gap-2 pt-1">
                             {order.customer_phone && (
                               <a
                                 href={`tel:${order.customer_phone}`}
-                                className="inline-flex items-center gap-1 whitespace-nowrap text-xs text-gray-500 hover:text-brand-600"
+                                className="inline-flex items-center gap-1 whitespace-nowrap text-xs text-gray-700 hover:text-brand-600"
                               >
                                 <Phone className="h-3 w-3" />
                                 {order.customer_phone}
@@ -1010,7 +1034,7 @@ export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { or
                             )}
                           </div>
                           {order.city && (
-                            <span className="flex items-center gap-1 pt-0.5 text-xs text-gray-400" title={`${order.city}, ${order.state ?? ""}`}>
+                            <span className="flex items-center gap-1 pt-0.5 text-xs text-gray-600" title={`${order.city}, ${order.state ?? ""}`}>
                               <MapPin className="h-3 w-3 shrink-0" />
                               <span className="truncate">
                                 {order.city}, {order.state ?? ""}
@@ -1022,11 +1046,11 @@ export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { or
                     </td>
 
                     {/* Items */}
-                    <td className="px-2 py-3 align-top">
+                    <td className="px-2 py-4 align-top">
                       <ul className="space-y-2">
                         {(order.order_items ?? []).map((item, idx) => (
                           <li key={item.id || idx} className="flex items-start gap-1.5" title={item.product_name}>
-                            <div className="flex h-8 w-6 shrink-0 items-center justify-center overflow-hidden rounded border border-gray-200 bg-gray-100 text-gray-300">
+                            <div className="flex h-11 w-8 shrink-0 items-center justify-center overflow-hidden rounded-md border border-gray-200 bg-gray-100 text-gray-300">
                               {item.books?.image_url ? (
                                 // eslint-disable-next-line @next/next/no-img-element
                                 <img src={item.books.image_url} alt="" loading="lazy" className="h-full w-full object-cover" />
@@ -1036,7 +1060,7 @@ export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { or
                             </div>
                             <div className="w-[120px]">
                               <p className="line-clamp-2 text-xs font-medium leading-relaxed text-gray-700">{item.product_name}</p>
-                              <span className="text-xs font-semibold text-gray-500">Qty: {item.quantity || 1}</span>
+                              <span className="text-xs font-semibold text-gray-700">Qty: {item.quantity || 1}</span>
                             </div>
                           </li>
                         ))}
@@ -1044,19 +1068,19 @@ export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { or
                     </td>
 
                     {/* Total & payment */}
-                    <td className="px-2 py-3 align-top">
+                    <td className="px-2 py-4 align-top">
                       <div className="space-y-1">
                         <span className="font-semibold text-gray-900">
                           ₹{order.total_amount?.toLocaleString("en-IN")}
                         </span>
                         <div>
                           {order.refund_status === "failed" && order.payment_status === "paid" ? (
-                            <span className="inline-flex items-center gap-1 whitespace-nowrap rounded bg-red-600 px-1.5 py-0.5 text-xs font-semibold text-white">
+                            <span className="inline-flex items-center gap-1 whitespace-nowrap rounded-full bg-red-600 px-2.5 py-0.5 text-xs font-semibold text-white">
                               <AlertCircle className="h-3 w-3" /> Refund Failed
                             </span>
                           ) : order.payment_status?.startsWith("refund") ? (
                             <span
-                              className={`inline-flex items-center gap-1 whitespace-nowrap rounded px-1.5 py-0.5 text-xs font-medium ${
+                              className={`inline-flex items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-semibold capitalize ${
                                 order.refund_status === "completed" ? "bg-emerald-50 text-emerald-700" : "bg-violet-50 text-violet-700"
                               }`}
                             >
@@ -1086,14 +1110,14 @@ export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { or
                             Book refund ₹{refundedTotal(order).toLocaleString("en-IN")}
                           </span>
                         )}
-                        <span className="block text-xs capitalize text-gray-400">
+                        <span className="block text-xs capitalize text-gray-600">
                           {order.payment_method || order.payment_gateway || "Online"}
                         </span>
                       </div>
                     </td>
 
                     {/* Status */}
-                    <td className="px-2 py-3 align-top">
+                    <td className="px-2 py-4 align-top">
                       <InlineOrderStatusSelect
                         key={`${order.id}-${order.order_status}`}
                         orderId={order.id}
@@ -1110,7 +1134,7 @@ export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { or
                     </td>
 
                     {/* Shipment */}
-                    <td className="px-2 py-3 align-top">
+                    <td className="px-2 py-4 align-top">
                       <div className="space-y-1.5">
                         {order.shipments?.length ? (
                           <ParcelList order={order} compact />
@@ -1124,10 +1148,10 @@ export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { or
                               <TrackShipmentButton awb={order.awb_number} />
                             </div>
                           </div>
-                        ) : (
-                          <span className="block text-xs text-gray-400">
-                            {order.shipment_status === "failed" ? "Shipment failed" : "Unfulfilled"}
-                          </span>
+                        ) : order.shipment_status === "failed" ? (
+                          <span className="block text-xs font-semibold text-red-700">Shipment failed</span>
+                        ) : order.is_preorder ? null : (
+                          <span className="block text-xs text-gray-600">Unfulfilled</span>
                         )}
                         {/* Kept in one place so the dialog stays open while the list above changes. */}
                         {hasUnshipped(order) &&
@@ -1148,8 +1172,8 @@ export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { or
                     </td>
 
                     {/* Actions */}
-                    <td className="px-2 py-3 align-top text-right">
-                      <div className="flex flex-col items-end gap-1.5">
+                    <td className="px-2 py-4 align-top text-right">
+                      <div className="flex items-center justify-end gap-1.5">
                         <button
                           type="button"
                           onClick={() => setSelectedOrder(order)}
@@ -1159,6 +1183,7 @@ export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { or
                           View
                         </button>
                         <DeleteButton
+                          iconOnly
                           action={deleteOrder}
                           id={order.id}
                           itemName={order.order_number}
@@ -1260,7 +1285,10 @@ export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { or
 
       {selectedOrder && (
         <OrderDetailsModal
+          key={selectedOrder.id}
           order={selectedOrder}
+          related={customerOrders(selectedOrder, orders)}
+          onOpenOrder={setSelectedOrder}
           onClose={() => setSelectedOrder(null)}
           onStatusChange={(newStatus) => {
             setOrders((prev) =>
@@ -1269,6 +1297,17 @@ export function OrdersManager({ orders: initialOrders, initialQuery = "" }: { or
             setSelectedOrder((prev) => (prev ? { ...prev, order_status: newStatus } : null));
           }}
           onPaymentChange={(values) => {
+            setOrders((prev) => prev.map((o) => (o.id === selectedOrder.id ? { ...o, ...values } : o)));
+            setSelectedOrder((prev) => (prev ? { ...prev, ...values } : null));
+          }}
+          onAddressSaved={(saved) => {
+            const values = {
+              shipping_address: saved.address,
+              landmark: saved.landmark || null,
+              city: saved.city,
+              state: saved.state,
+              pincode: saved.pincode,
+            };
             setOrders((prev) => prev.map((o) => (o.id === selectedOrder.id ? { ...o, ...values } : o)));
             setSelectedOrder((prev) => (prev ? { ...prev, ...values } : null));
           }}
@@ -1312,7 +1351,7 @@ function InlineOrderStatusSelect({
           }
         });
       }}
-      className={`cursor-pointer rounded-md border px-2.5 py-1.5 text-xs font-medium transition disabled:opacity-50 ${cfg.bg} ${cfg.text} ${cfg.border} focus:outline-none focus:ring-1 focus:ring-brand-500`}
+      className={`w-fit cursor-pointer gap-2 whitespace-nowrap rounded-full border px-2.5 py-1 text-xs font-semibold transition disabled:opacity-50 ${cfg.bg} ${cfg.text} ${cfg.border} focus:outline-none focus:ring-1 focus:ring-brand-500`}
     >
       {STATUS_OPTIONS.map((opt) => (
         <option key={opt.value} value={opt.value} className="bg-white text-gray-900">
@@ -1323,18 +1362,47 @@ function InlineOrderStatusSelect({
   );
 }
 
+function CardTitle({ icon: Icon, children }: { icon: React.ComponentType<{ className?: string }>; children: React.ReactNode }) {
+  return (
+    <h4 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-gray-600">
+      <Icon className="h-3.5 w-3.5" />
+      {children}
+    </h4>
+  );
+}
+
+/** Payment or shipment status, coloured so it can be read at a glance. */
+function StatusPill({ status, children }: { status: string | null; children: React.ReactNode }) {
+  const value = status ?? "";
+  const colour =
+    value === "paid" || value === "created"
+      ? "bg-emerald-50 text-emerald-700"
+      : value === "failed"
+        ? "bg-red-50 text-red-700"
+        : value === "partial" || value === "processing" || value.startsWith("refund")
+          ? "bg-blue-50 text-blue-700"
+          : "bg-amber-50 text-amber-700";
+  return <span className={`rounded-full px-2.5 py-0.5 font-medium capitalize ${colour}`}>{children}</span>;
+}
+
 function OrderDetailsModal({
   order,
   onClose,
   onStatusChange,
   onPaymentChange,
   onPreorderReleased,
+  onAddressSaved,
+  related,
+  onOpenOrder,
 }: {
   order: Order;
+  related: Order[];
+  onOpenOrder: (order: Order) => void;
   onClose: () => void;
   onStatusChange: (status: string) => void;
   onPaymentChange: (values: { order_status: string; payment_status: string; refund_status?: string | null }) => void;
   onPreorderReleased: () => void;
+  onAddressSaved: (address: DeliveryAddress) => void;
 }) {
   const isExpress = order.shipping_method === "express";
   const items = order.order_items ?? [];
@@ -1398,101 +1466,117 @@ function OrderDetailsModal({
       onClick={onClose}
     >
       <div
-        className="max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-lg bg-white p-6 shadow-xl sm:p-8"
+        className="flex max-h-[92vh] w-full max-w-[860px] flex-col overflow-hidden rounded-2xl bg-gray-50 shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Header */}
-        <div className="flex items-center justify-between border-b border-gray-100 pb-4">
-          <div className="space-y-1">
-            <div className="flex items-center gap-2">
-              <span className="rounded bg-gray-100 px-2.5 py-1 font-mono text-sm font-semibold text-gray-900">
-                {order.order_number}
-              </span>
+        <div className={`h-1.5 shrink-0 ${STATUS_CONFIG[order.order_status]?.dot ?? "bg-gray-400"}`} />
+        {/* Header: stays in view while the order scrolls */}
+        <div className="flex items-start justify-between gap-3 border-b border-gray-200 bg-white px-5 py-4 sm:px-6">
+          <div className="min-w-0 space-y-1.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 className="font-mono text-lg font-bold text-gray-900">{order.order_number}</h3>
+              <CopyButton text={order.order_number} label="Copy" />
               <span
-                className={`rounded-full px-2.5 py-0.5 text-xs font-medium ${
+                className={`rounded-full px-2.5 py-0.5 text-xs font-semibold capitalize ${
                   STATUS_CONFIG[order.order_status]?.bg ?? "bg-gray-100"
                 } ${STATUS_CONFIG[order.order_status]?.text ?? "text-gray-700"}`}
               >
-                {order.order_status}
+                {STATUS_CONFIG[order.order_status]?.label ?? order.order_status}
               </span>
+              {isExpress && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-semibold text-amber-800">
+                  <Zap className="h-3 w-3" /> Express
+                </span>
+              )}
             </div>
-            <p className="text-xs text-gray-500">
-              Placed on{" "}
-              {new Date(order.created_at).toLocaleString("en-IN", {
-                dateStyle: "full",
-                timeStyle: "short",
-              })}
+            <p className="text-xs text-gray-700">
+              {new Date(order.created_at).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })}
+              {" · "}
+              {items.reduce((sum, item) => sum + item.quantity, 0)} book(s)
             </p>
           </div>
 
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-full p-2 text-gray-400 hover:bg-gray-100 hover:text-gray-700"
-          >
-            <X className="h-5 w-5" />
-          </button>
+          <div className="flex shrink-0 items-start gap-3">
+            <div className="text-right">
+              <p className="text-lg font-bold tabular-nums text-gray-900">₹{order.total_amount}</p>
+              <p className="text-xs text-gray-700">{order.payment_method === "cod" ? "Cash on Delivery" : "Online"}</p>
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close"
+              className="rounded-full p-1.5 text-gray-600 hover:bg-gray-100 hover:text-gray-700"
+            >
+              <X className="h-5 w-5" />
+            </button>
+          </div>
         </div>
 
+        <div className="flex-1 overflow-y-auto p-4 sm:p-6">
         {/* Fulfillment progress */}
-        <div className="my-5 rounded-lg border border-gray-200 bg-gray-50 p-4">
-          <span className="mb-3 block text-xs font-semibold uppercase tracking-wide text-gray-400">
-            Fulfillment Progress
-          </span>
-          <div className="relative flex items-center justify-between">
+        <div className="mb-4 rounded-xl border border-gray-200 bg-white px-2 py-4 shadow-sm">
+          <div className="flex items-start">
             {[
-              { id: "placed", label: "Placed" },
-              { id: "confirmed", label: "Confirmed" },
-              { id: "shipped", label: "Shipped" },
-              { id: "delivered", label: "Delivered" },
+              { id: "placed", label: "Placed", icon: ShoppingBag },
+              { id: "confirmed", label: "Confirmed", icon: CheckCircle2 },
+              { id: "shipped", label: "Shipped", icon: Truck },
+              { id: "delivered", label: "Delivered", icon: Home },
             ].map((st, i, arr) => {
-              const isDone = getStepState(st.id as "placed" | "confirmed" | "shipped" | "delivered") === "done";
+              const step = st.id as "placed" | "confirmed" | "shipped" | "delivered";
+              const isDone = getStepState(step) === "done";
+              const nextDone = i < arr.length - 1 && getStepState(arr[i + 1].id as typeof step) === "done";
+              const Icon = st.icon;
               return (
                 <div key={st.id} className="relative flex flex-1 flex-col items-center text-center">
                   {i < arr.length - 1 && (
-                    <div
-                      className={`absolute left-1/2 top-3.5 -z-0 h-0.5 w-full ${
-                        isDone ? "bg-emerald-500" : "bg-gray-200"
-                      }`}
-                    />
+                    <div className={`absolute left-1/2 top-[17px] h-1 w-full ${nextDone ? "bg-emerald-500" : "bg-gray-100"}`} />
                   )}
                   <div
-                    className={`relative z-10 flex h-7 w-7 items-center justify-center rounded-full text-xs font-semibold ${
-                      isDone
-                        ? "bg-emerald-600 text-white"
-                        : "border-2 border-gray-300 bg-white text-gray-400"
+                    className={`relative z-10 flex h-9 w-9 items-center justify-center rounded-full ${
+                      isDone ? "bg-emerald-600 text-white ring-4 ring-emerald-50" : "border border-gray-200 bg-white text-gray-500"
                     }`}
                   >
-                    {isDone ? <Check className="h-3.5 w-3.5" /> : i + 1}
+                    <Icon className="h-4 w-4" />
                   </div>
-                  <span className={`mt-1.5 text-xs font-medium ${isDone ? "text-gray-900" : "text-gray-400"}`}>
-                    {st.label}
-                  </span>
-                  <span className="mt-0.5 text-[11px] text-gray-400">
-                    {stepTimestamp(st.id as "placed" | "confirmed" | "shipped" | "delivered") ?? "—"}
-                  </span>
+                  <span className={`mt-2 text-xs font-semibold ${isDone ? "text-gray-900" : "text-gray-600"}`}>{st.label}</span>
+                  <span className="mt-0.5 text-xs text-gray-600">{stepTimestamp(step) ?? "—"}</span>
                 </div>
               );
             })}
           </div>
+          {order.order_status === "cancelled" && (
+            <p className="mx-2 mt-3 rounded-md bg-red-50 px-3 py-2 text-center text-xs font-semibold text-red-700">
+              This order is cancelled.
+            </p>
+          )}
+          {isUnpaidOnline(order) && order.order_status !== "cancelled" && (
+            <p className="mx-2 mt-3 rounded-md bg-red-50 px-3 py-2 text-center text-xs font-semibold text-red-700">
+              Payment of ₹{order.total_amount} has not been received.
+            </p>
+          )}
         </div>
 
         {/* Info grid */}
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-          <div className="space-y-3 rounded-lg border border-gray-200 p-4">
-            <h4 className="text-xs font-semibold uppercase tracking-wide text-gray-400">Customer</h4>
-            <div>
-              <p className="text-sm font-semibold text-gray-900">{order.customer_name ?? "Guest"}</p>
-              <p className="mt-0.5 text-xs text-gray-600">{order.customer_email ?? "—"}</p>
-              <p className="text-xs text-gray-600">{order.customer_phone ?? "—"}</p>
+          <div className="flex flex-col gap-3 rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
+            <CardTitle icon={User}>Customer</CardTitle>
+            <div className="flex items-center gap-3">
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-brand-50 text-sm font-semibold uppercase text-brand-700">
+                {(order.customer_name ?? "Guest").trim().charAt(0) || "G"}
+              </span>
+              <div className="min-w-0">
+                <p className="text-sm font-semibold text-gray-900">{order.customer_name ?? "Guest"}</p>
+                <p className="mt-0.5 break-all text-xs text-gray-800">{order.customer_email ?? "—"}</p>
+                <p className="text-xs text-gray-800">{order.customer_phone ?? "—"}</p>
+              </div>
             </div>
-            <div className="flex flex-wrap items-center gap-2 border-t border-gray-100 pt-2">
+            <div className="mt-auto flex items-center gap-2 border-t border-gray-100 pt-3">
               {cleanPhone && (
                 <a
                   href={`https://wa.me/91${cleanPhone}?text=Hello%20${encodeURIComponent(order.customer_name || "")},%20we%20are%20processing%20your%20Devanagari%20Publication%20book%20order%20${encodeURIComponent(order.order_number)}!`}
                   target="_blank"
                   rel="noreferrer"
-                  className="inline-flex items-center gap-1.5 rounded-md bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-700 hover:bg-emerald-100"
+                  className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-700 hover:bg-emerald-100"
                 >
                   <WhatsAppIcon className="h-4 w-4" /> WhatsApp
                 </a>
@@ -1500,7 +1584,7 @@ function OrderDetailsModal({
               {order.customer_phone && (
                 <a
                   href={`tel:${order.customer_phone}`}
-                  className="inline-flex items-center gap-1 rounded-md bg-gray-100 px-2.5 py-1 text-xs font-medium text-gray-700 hover:bg-gray-200"
+                  className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-gray-100 px-3 py-2 text-xs font-semibold text-gray-700 hover:bg-gray-200"
                 >
                   <Phone className="h-3 w-3" /> Call
                 </a>
@@ -1508,18 +1592,29 @@ function OrderDetailsModal({
             </div>
           </div>
 
-          <div className="space-y-2 rounded-lg border border-gray-200 p-4">
-            <h4 className="text-xs font-semibold uppercase tracking-wide text-gray-400">
-              Delivery Address
-            </h4>
-            <p className="text-xs leading-relaxed text-gray-700">
-              {order.shipping_address ?? "—"}
-              {order.landmark ? `, Landmark: ${order.landmark}` : ""}
-            </p>
-            <div className="text-xs font-medium text-gray-600">
-              {[order.city, order.state, order.pincode].filter(Boolean).join(", ") || "—"}
-            </div>
-            <div className="flex items-center gap-1.5 pt-2 text-xs text-gray-500">
+          <DeliveryAddressCard
+            key={order.id}
+            orderId={order.id}
+            name={order.customer_name ?? "Customer"}
+            phone={order.customer_phone ?? "no phone"}
+            address={{
+              address: order.shipping_address ?? "",
+              landmark: order.landmark ?? "",
+              city: order.city ?? "",
+              state: order.state ?? "",
+              pincode: order.pincode ?? "",
+            }}
+            // Only until a shipment exists; the server enforces the same rule.
+            editable={
+              ["pending", "confirmed"].includes(order.order_status) &&
+              ["pending", "failed"].includes(order.shipment_status ?? "") &&
+              !order.awb_number
+            }
+            saveAction={adminUpdateOrderAddress}
+            variant="admin"
+            onSaved={onAddressSaved}
+          >
+            <div className="flex items-center justify-between gap-2 border-t border-gray-100 pt-2.5 text-xs text-gray-700">
               {isExpress ? (
                 <span className="flex items-center gap-1 font-medium text-amber-700">
                   <Zap className="h-3.5 w-3.5" /> Express Delivery
@@ -1529,45 +1624,62 @@ function OrderDetailsModal({
                   <Truck className="h-3.5 w-3.5" /> Standard Delivery
                 </span>
               )}
+              <CopyButton
+                label="Copy address"
+                text={[
+                  order.customer_name,
+                  order.shipping_address,
+                  order.landmark ? `Landmark: ${order.landmark}` : "",
+                  [order.city, order.state, order.pincode].filter(Boolean).join(", "),
+                  order.customer_phone ? `Phone: ${order.customer_phone}` : "",
+                ]
+                  .filter(Boolean)
+                  .join("\n")}
+              />
             </div>
-          </div>
+          </DeliveryAddressCard>
 
-          <div className="space-y-2 rounded-lg border border-gray-200 p-4">
-            <h4 className="text-xs font-semibold uppercase tracking-wide text-gray-400">Payment</h4>
+          <div className="space-y-2.5 rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
+            <CardTitle icon={CreditCard}>Payment</CardTitle>
             <div className="flex items-center justify-between text-xs">
-              <span className="text-gray-500">Method</span>
+              <span className="text-gray-700">Method</span>
               <span className="font-medium capitalize text-gray-900">
                 {order.payment_method ?? "Online"} {order.payment_gateway ? `(${order.payment_gateway})` : ""}
               </span>
             </div>
             <div className="flex items-center justify-between text-xs">
-              <span className="text-gray-500">Status</span>
-              <span className="font-medium capitalize text-gray-900">{order.payment_status}</span>
+              <span className="text-gray-700">Status</span>
+              <StatusPill status={order.payment_status}>{order.payment_status}</StatusPill>
             </div>
             {unpaid && reasonText !== "" && (
-              <p className="text-xs font-medium text-red-600">
+              <p className="rounded-md bg-red-50 px-2.5 py-2 text-xs font-medium text-red-700">
                 {reasonText === null ? "Checking the reason with PayU..." : `Maybe: ${reasonText}`}
               </p>
             )}
             {order.payment_id && (
               <div className="flex items-center justify-between text-xs">
-                <span className="text-gray-500">Payment ID</span>
-                <span className="max-w-[160px] truncate font-mono text-gray-600">{order.payment_id}</span>
+                <span className="text-gray-700">Payment ID</span>
+                <span className="max-w-[160px] truncate font-mono text-gray-800">{order.payment_id}</span>
               </div>
+            )}
+            {isUnpaidOnline(order) && order.order_status !== "cancelled" && (
+              <UnpaidActions
+                order={order}
+                related={related}
+                onPaid={() => onPaymentChange({ order_status: "confirmed", payment_status: "paid" })}
+              />
             )}
             <RefundControls key={order.id} order={order} onChange={onPaymentChange} />
             <BookRefunds key={`books-${order.id}`} order={order} />
           </div>
 
-          <div className="space-y-2.5 rounded-lg border border-gray-200 p-4">
-            <h4 className="text-xs font-semibold uppercase tracking-wide text-gray-400">
-              Shipment
-            </h4>
+          <div className="space-y-2.5 rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
+            <CardTitle icon={Truck}>Shipment</CardTitle>
             <div className="flex items-center justify-between text-xs">
-              <span className="text-gray-500">Status</span>
-              <span className="font-medium capitalize text-gray-900">
+              <span className="text-gray-700">Status</span>
+              <StatusPill status={order.shipment_status}>
                 {order.shipment_status === "partial" ? "Partially shipped" : (order.shipment_status ?? "Unfulfilled")}
-              </span>
+              </StatusPill>
             </div>
             {order.shipments?.length || order.awb_number ? <IthinkLiveStatus key={order.id} orderId={order.id} /> : null}
             {order.shipments?.length ? <ParcelList order={order} /> : null}
@@ -1576,9 +1688,14 @@ function OrderDetailsModal({
             )}
             {!order.shipments?.length && order.awb_number && (
               <div className="flex items-center justify-between text-xs">
-                <span className="text-gray-500">AWB Number</span>
+                <span className="text-gray-700">AWB Number</span>
                 <span className="font-mono font-medium text-gray-900">{order.awb_number}</span>
               </div>
+            )}
+            {isUnpaidOnline(order) && order.order_status !== "cancelled" && (
+              <p className="flex items-center gap-1.5 text-xs font-semibold text-red-700">
+                <AlertCircle className="h-3.5 w-3.5 shrink-0" /> Not paid. Do not ship yet.
+              </p>
             )}
             <div className="flex flex-wrap gap-2 pt-2">
               {order.order_status === "cancelled" ? (
@@ -1594,15 +1711,14 @@ function OrderDetailsModal({
         </div>
 
         {/* Items */}
-        <div className="mt-5 overflow-hidden rounded-lg border border-gray-200">
-          <div className="flex items-center justify-between border-b border-gray-200 bg-gray-50 px-4 py-2.5">
-            <span className="text-xs font-semibold uppercase tracking-wide text-gray-700">
-              Items ({items.length})
-            </span>
+        <div className="mt-4 overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
+          <div className="border-b border-gray-100 px-4 py-3">
+            <CardTitle icon={BookOpen}>Items ({items.length})</CardTitle>
           </div>
 
+          <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
-            <thead className="border-b border-gray-200 bg-gray-50/60 uppercase tracking-wide text-gray-500">
+            <thead className="border-b border-gray-200 bg-gray-50/60 uppercase tracking-wide text-gray-700">
               <tr>
                 <th className="px-4 py-2">Book</th>
                 <th className="px-4 py-2">SKU</th>
@@ -1623,7 +1739,7 @@ function OrderDetailsModal({
                             // eslint-disable-next-line @next/next/no-img-element
                             <img src={thumb} alt="" className="h-full w-full object-cover" />
                           ) : (
-                            <div className="flex h-full w-full items-center justify-center text-gray-300">
+                            <div className="flex h-full w-full items-center justify-center text-gray-500">
                               <BookOpen className="h-3.5 w-3.5" />
                             </div>
                           )}
@@ -1643,9 +1759,9 @@ function OrderDetailsModal({
                         </div>
                       </div>
                     </td>
-                    <td className="px-4 py-3 font-mono text-gray-500">{item.product_sku ?? "—"}</td>
+                    <td className="px-4 py-3 font-mono text-gray-700">{item.product_sku ?? "—"}</td>
                     <td className="px-4 py-3 text-center font-medium text-gray-900">{item.quantity}</td>
-                    <td className="px-4 py-3 text-right text-gray-600">₹{item.unit_price}</td>
+                    <td className="px-4 py-3 text-right text-gray-800">₹{item.unit_price}</td>
                     <td className="px-4 py-3 text-right font-medium text-gray-900">
                       ₹{item.unit_price * item.quantity}
                     </td>
@@ -1654,12 +1770,12 @@ function OrderDetailsModal({
               })}
             </tbody>
           </table>
-        </div>
+          </div>
 
         {/* Totals */}
-        <div className="mt-4 space-y-2 border-t border-gray-100 pt-4 text-xs">
+        <div className="space-y-2 border-t border-gray-200 bg-gray-50/60 px-4 py-4 text-xs">
           {order.subtotal_amount != null && (
-            <div className="flex justify-between text-gray-600">
+            <div className="flex justify-between text-gray-800">
               <span>Subtotal</span>
               <span className="font-medium text-gray-900">₹{order.subtotal_amount}</span>
             </div>
@@ -1670,14 +1786,14 @@ function OrderDetailsModal({
               <span>-₹{order.discount_amount}</span>
             </div>
           )}
-          <div className="flex justify-between text-gray-600">
+          <div className="flex justify-between text-gray-800">
             <span>Shipping</span>
             <span className="font-medium text-gray-900">
               {(order.shipping_charge ?? 0) > 0 ? `₹${order.shipping_charge}` : "Free"}
             </span>
           </div>
           {(order.cod_fee ?? 0) > 0 && (
-            <div className="flex justify-between text-gray-600">
+            <div className="flex justify-between text-gray-800">
               <span>COD Handling Fee</span>
               <span className="font-medium text-gray-900">₹{order.cod_fee}</span>
             </div>
@@ -1688,8 +1804,12 @@ function OrderDetailsModal({
           </div>
         </div>
 
-        {/* Footer */}
-        <div className="mt-6 flex items-center justify-between border-t border-gray-100 pt-4">
+        </div>
+        <CustomerHistory orders={related} onOpen={onOpenOrder} />
+        </div>
+
+        {/* Footer: status and Close are always reachable */}
+        <div className="flex items-center justify-between gap-3 border-t border-gray-200 bg-white px-5 py-3 sm:px-6">
           <InlineOrderStatusSelect
             key={`${order.id}-${order.order_status}`}
             orderId={order.id}
@@ -1697,9 +1817,16 @@ function OrderDetailsModal({
             locked={Boolean(order.payment_status?.startsWith("refund"))}
             onUpdated={(s) => onStatusChange(s)}
           />
-          <button type="button" onClick={onClose} className={btnSecondary}>
-            Close
-          </button>
+          <div className="flex items-center gap-2">
+            {(order.payment_status === "paid" || order.payment_method === "cod") && (
+              <Link href={`/account/invoice/${order.id}`} target="_blank" className={btnSecondary}>
+                Invoice
+              </Link>
+            )}
+            <button type="button" onClick={onClose} className={btnSecondary}>
+              Close
+            </button>
+          </div>
         </div>
       </div>
     </div>

@@ -268,3 +268,80 @@ h1, h2, h3, .font-serif, .font-heading {
 [class*="space-x-"] > .fixed.inset-0 {
   margin: 0 !important;
 }
+
+/* Admin dropdowns in the site's colours. Browsers without customisable selects keep their own list. */
+@supports (appearance: base-select) {
+  .admin-theme select,
+  .admin-theme select::picker(select) {
+    appearance: base-select;
+  }
+
+  .admin-theme select {
+    min-height: 0;
+    min-width: 0;
+    align-items: center;
+  }
+
+  /* A long book name is cut off behind the arrow instead of pushing the arrow out of sight. */
+  .admin-theme select.truncate {
+    position: relative;
+    padding-right: 1.25rem;
+  }
+
+  .admin-theme select.truncate::picker-icon {
+    position: absolute;
+    right: 0;
+    padding-left: 0.25rem;
+    background: #fff;
+  }
+
+  .admin-theme select::picker-icon {
+    color: #6b7280;
+    font-size: 0.7em;
+    transition: rotate 0.15s;
+  }
+
+  .admin-theme select:open::picker-icon {
+    rotate: 180deg;
+  }
+
+  .admin-theme select::picker(select) {
+    margin-block: 0.25rem;
+    padding: 0.25rem;
+    border: 1px solid #e5e7eb;
+    border-radius: 0.75rem;
+    background: #fff;
+    box-shadow: 0 12px 28px -8px rgb(0 0 0 / 0.18);
+  }
+
+  .admin-theme select option {
+    padding: 0.5rem 0.75rem;
+    border-radius: 0.5rem;
+    outline: none;
+    background: transparent;
+    color: #1f2937;
+    font-size: 0.8125rem;
+    font-weight: 500;
+    cursor: pointer;
+  }
+
+  .admin-theme select option::checkmark {
+    display: none;
+  }
+
+  .admin-theme select option:hover,
+  .admin-theme select option:focus-visible {
+    background: #fff1f2;
+    color: #a81119;
+  }
+
+  .admin-theme select option:checked {
+    background: #c61821;
+    color: #fff;
+  }
+
+  .admin-theme select option:disabled {
+    opacity: 0.45;
+    cursor: default;
+  }
+}
